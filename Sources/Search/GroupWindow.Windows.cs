@@ -204,7 +204,9 @@ internal sealed partial class BrowserWindow
                 if (active >= 0)
                 {
                     var padding = groupRun ? room : 0;
-                    var height = steps?[active] ?? rowHeight + gap;
+                    // The band end is inclusive. A full stride also realizes the
+                    // next offscreen row on every selection, insertion and close.
+                    var height = (steps?[active] ?? rowHeight + gap) - gap;
                     bands.Add(new(top + activeTop - padding, top + activeTop + height + padding));
                 }
                 foreach (var (index, row) in shown)

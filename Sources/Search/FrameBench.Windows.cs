@@ -330,13 +330,29 @@ internal static class FrameBench
         var bursts = new List<object>();
         try
         {
+            // Start both input modes at the same offset and establish the
+            // pointer over this offscreen controller before timing wheel input.
+            await page.Execute("window.scrollTo(0, 0)").WaitAsync(token);
+            if (native) page.SendProbeWheel(positionOnly: true);
+            await Task.Delay(50, token);
             for (var i = 0; i < 4; i++)
             {
+                // Chromium uses the live keyboard state for native wheel
+                // input. Wait outside the timed burst to avoid Shift-scroll
+                // or Ctrl-zoom, and report any modifier seen during it.
+                while (native && Keyboard.Modifiers != ModifierKeys.None)
+                    await Task.Delay(50, token);
                 if (await page.Execute("""
                     window.wheelAbort?.abort();
                     window.wheelAbort = new AbortController();
                     window.wheelPositions = [];
-                    addEventListener('wheel', () => {
+                    window.wheelCount = 0;
+                    window.wheelReceived = 0;
+                    window.wheelModified = false;
+                    addEventListener('wheel', e => {
+                      ++window.wheelCount;
+                      window.wheelReceived += e.deltaY;
+                      window.wheelModified ||= e.shiftKey || e.ctrlKey || e.altKey || e.metaKey;
                       const end = performance.now() + 4;
                       while (performance.now() < end) {}
                     }, { passive: false, signal: wheelAbort.signal });
@@ -346,8 +362,10 @@ internal static class FrameBench
                     """).WaitAsync(token) is not { } initial)
                     throw new InvalidOperationException("The wheel input fixture failed.");
                 var start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                var lastInput = start;
                 for (var n = 0; n < 8; n++)
                 {
+                    lastInput = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     if (native) page.SendProbeWheel();
                     else if (!page.StartWheelGlide(-120, 3, new Point(100, 100), ModifierKeys.None, false, false))
                         throw new InvalidOperationException("The wheel input was rejected.");
@@ -357,15 +375,24 @@ internal static class FrameBench
                 await Task.Delay(600, token);
                 var json = await page.Execute("wheelAbort.abort(); wheelPositions").WaitAsync(token);
                 var positions = JsonSerializer.Deserialize<double[][]>(json ?? "null") ?? [];
-                var travel = positions.Length == 0 ? 0 : positions[^1][1] - JsonSerializer.Deserialize<double>(initial);
+                var origin = JsonSerializer.Deserialize<double>(initial);
+                var travel = positions.Length == 0 ? 0 : positions[^1][1] - origin;
                 // Native travel honours this machine's Windows wheel settings.
                 if (positions.Length < 2 || travel <= 0 || !native && Math.Abs(travel - 8 * 3 * WheelGlide.Line) > 1)
-                    throw new InvalidOperationException($"Unexpected wheel travel: {travel}.");
+                {
+                    var queued = page.WheelQueueState;
+                    var state = await page.Execute("[wheelCount, wheelReceived, wheelModified, document.visibilityState, scrollY, innerHeight, document.documentElement.scrollHeight]").WaitAsync(token);
+                    await Task.Delay(500, token);
+                    var later = await page.Execute("scrollY").WaitAsync(token);
+                    throw new InvalidOperationException($"Unexpected wheel travel: {travel} (native={native}, burst={i}, start={origin}, state={state}, queue={queued}, later={later}).");
+                }
                 // Exclude the spring's subpixel tail from active-frame gaps.
                 var moving = positions.TakeWhile(p => p[0] <= released).ToArray();
                 if (moving.Length < 2) throw new InvalidOperationException("The wheel stalled.");
                 var gaps = moving.Zip(moving.Skip(1), (a, b) => b[0] - a[0]).Order().ToArray();
                 bursts.Add(new { firstMs = positions[0][0] - start, moves = moving.Length, travel,
+                    firstPixels = positions[0][1] - origin,
+                    tailMs = positions[^1][0] - lastInput,
                     p95Ms = gaps[(int)((gaps.Length - 1) * .95)], worstMs = gaps[^1] });
             }
         }
@@ -438,11 +465,16 @@ internal sealed partial class WpfSettings
             var start = Stopwatch.GetTimestamp();
             search.Text = query;
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background, token);
+            // A category scan can yield before finding anything. An empty
+            // results area isn't a first result, even if the input has painted.
+            var checkpoint = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            while (!searchComplete && (renderedQuery != query || contentRows.Children.Count == 0))
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background, token);
             var first = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
             await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle, token);
             if (!searchComplete || renderedQuery != query || contentRows.Children.Count == 0)
                 throw new InvalidOperationException($"Incomplete settings results for {query}.");
-            samples.Add(new { query, firstMs = Math.Round(first, 1),
+            samples.Add(new { query, checkpointMs = Math.Round(checkpoint, 1), firstMs = Math.Round(first, 1),
                 completeMs = Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 1),
                 groups = contentRows.Children.Count });
         }
@@ -452,14 +484,17 @@ internal sealed partial class WpfSettings
 
 internal sealed partial class TabPage
 {
-    internal void SendProbeWheel()
+    internal string WheelQueueState => $"rendering={wheelRendering}, outstanding={wheelInFlight}, due={wheelFrameDue}";
+
+    internal void SendProbeWheel(bool positionOnly = false)
     {
         // Feed WebView2 directly, without moving the user's mouse or
         // delivering input to whichever program is in the foreground.
         if (WebViewBase?.GetValue(control) is not { } basis ||
             WebViewController?.GetValue(basis) is not CoreWebView2CompositionController controller)
             throw new InvalidOperationException("The wheel probe requires a live composition controller.");
-        controller.SendMouseInput(CoreWebView2MouseEventKind.Wheel, 0, unchecked((uint)-120), new(100, 100));
+        if (positionOnly) controller.SendMouseInput(CoreWebView2MouseEventKind.Move, 0, 0, new(100, 100));
+        else controller.SendMouseInput(CoreWebView2MouseEventKind.Wheel, 0, unchecked((uint)-120), new(100, 100));
     }
 }
 
@@ -600,6 +635,8 @@ internal sealed partial class BrowserWindow
                 catch (Exception error) when (error is InvalidOperationException or ArgumentException) { }
             }
             return new { privateBytes, workingSet,
+                managedBytes = GC.GetTotalMemory(false), committedHeapBytes = GC.GetGCMemoryInfo().TotalCommittedBytes,
+                collections = new[] { GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2) },
                 elapsedMs = Math.Round((DateTime.UtcNow - host.StartTime.ToUniversalTime()).TotalMilliseconds),
                 hostCpuMs = host.TotalProcessorTime.TotalMilliseconds, allocatedMiB = GC.GetTotalAllocatedBytes() >> 20 };
         }
@@ -617,6 +654,11 @@ internal sealed partial class BrowserWindow
             scroller.ScrollableHeight - scroller.VerticalOffset > 1 ||
             !shortcutRows.ContainsKey(active.Id) || !shortcutRows.ContainsKey(last.Id))
             throw new InvalidOperationException("A long tab list must reach its last row and retain the selected row.");
+        var index = browser.Space.Tabs.IndexOf(active);
+        if (index >= 0 && index + 1 < browser.Space.Tabs.Count &&
+            shortcutRows[active.Id].TranslatePoint(default, scroller).Y < -scroller.ViewportHeight &&
+            shortcutRows.ContainsKey(browser.Space.Tabs[index + 1].Id))
+            throw new InvalidOperationException("Keeping a distant active tab mounted also built its offscreen neighbor.");
     }
 
     internal async Task<List<object>> MeasureFolds(CancellationToken token)

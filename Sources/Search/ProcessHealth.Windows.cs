@@ -34,7 +34,7 @@ internal static class ProcessHealth
         }
     }
 
-    private static void CheckMemory()
+    internal static void CheckMemory()
     {
         if (Interlocked.Exchange(ref checking, 1) != 0) return;
         _ = Task.Run(() =>

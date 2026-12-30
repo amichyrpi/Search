@@ -25,11 +25,19 @@ internal static partial class SmokeTest
             await Idle(window, token);
             var col = List();
             Check(!window.ScrollTabs(col, 0, 120, false), "The sidebar keeps vertical scrolling.");
+            // The window hook deliberately ignores modified wheel input. Send
+            // the unmodified gesture only when the physical keyboard is clear.
+            using var ready = CancellationTokenSource.CreateLinkedTokenSource(token);
+            ready.CancelAfter(TimeSpan.FromSeconds(5));
+            await Poll(() => Keyboard.Modifiers == ModifierKeys.None && col.IsVisible &&
+                col.ActualWidth > 0 && col.ActualHeight > 0 ? col : null, ready.Token,
+                $"Waiting for an unmodified wheel target ({Keyboard.Modifiers}, {col.IsVisible}, {col.RenderSize}).");
             var center = col.PointToScreen(new Point(col.ActualWidth / 2, col.ActualHeight / 2));
             var encoded = unchecked((int)((ushort)(short)center.X | (uint)(ushort)(short)center.Y << 16));
             SendMessage(new WindowInteropHelper(window).Handle, 0x020E, new IntPtr(120 << 16), new IntPtr(encoded));
             await Idle(window, token);
-            Check(window.Active == second.Active, "A horizontal wheel over the column switches spaces.");
+            Check(window.Active == second.Active,
+                $"A horizontal wheel over the column switches spaces (size {col.RenderSize}, modifiers {Keyboard.Modifiers}, first {window.Active == first.Active}).");
             prefs.Layout = TabLayout.AcrossTop;
             window.RefreshPreferences();
             await Idle(window, token);

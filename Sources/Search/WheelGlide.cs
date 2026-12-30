@@ -4,9 +4,9 @@ namespace Search.Core;
 public static class WheelGlide
 {
     public const double Line = 40;
-    public const double Tau = 0.030;
+    public const double Tau = 0.024;
     // Prime the spring with one 60 Hz frame. The first dispatch moves even
-    // a one-line notch by four pixels, without adding distance to the gesture.
+    // a one-line notch by six pixels, without adding distance to the gesture.
     public const double FirstStep = 1.0 / 60;
     private const double MinFrame = 1.0 / 240;
     private const double MaxFrame = 1.0 / 30;
@@ -28,16 +28,23 @@ public static class WheelGlide
     {
         private Axis x;
         private Axis y;
+        private bool hasNewInput;
 
         public void Add(Delta delta)
         {
+            hasNewInput = true;
             x.Add(delta.X);
             y.Add(delta.Y);
         }
 
-        public Frame Step(double seconds)
+        public Frame Step(double seconds, double inputAge = 0)
         {
-            var dt = Math.Clamp(seconds, MinFrame, MaxFrame);
+            // A stall before input must not front-load a fresh notch. Time
+            // spent waiting for the page *after* input belongs to the spring.
+            // The closed-form solution can catch up without replaying frames.
+            var limit = hasNewInput ? Math.Max(MaxFrame, inputAge) : .25;
+            var dt = Math.Clamp(seconds, MinFrame, Math.Min(.25, limit));
+            hasNewInput = false;
             const double frequency = 1 / Tau;
             var decay = Math.Exp(-frequency * dt);
             x.Step(dt, frequency, decay);
@@ -53,7 +60,9 @@ public static class WheelGlide
             private double velocity;
             private double sent;
 
-            internal readonly bool Settled => Math.Abs(target - moved) < .75 && Math.Abs(velocity) < 15;
+            // Snap the last half pixel, including fractional targets after a
+            // reversal. Don't schedule more frames just to decay velocity.
+            internal readonly bool Settled => Math.Abs(target - moved) < .5;
 
             internal void Add(double distance)
             {

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Globalization;
+using System.Windows.Threading;
 
 namespace Search.Windows;
 
@@ -9,10 +10,13 @@ internal sealed partial class TabPage
     private bool wheelRendering;
     private WheelGlide.Spring? wheelMotion;
     private string? wheelOrigin;
+    private (Point Point, double Zoom, bool Shift) wheelLocation;
     private long wheelTimestamp;
+    private long wheelInputTimestamp;
     private TimeSpan? lastWheelFrame;
     private int wheelInFlight;
     private bool wheelFrameDue;
+    private DispatcherTimer? wheelRecovery;
 
     private bool TryGlide(MouseWheelEventArgs args) =>
         StartWheelGlide(args.Delta, SystemParameters.WheelScrollLines, args.GetPosition(control),
@@ -29,14 +33,27 @@ internal sealed partial class TabPage
         var zoom = control.ZoomFactor;
         // The pointer and modifiers change with hardware input, not with
         // each animation frame. Keep the protocol's coordinates in CSS pixels.
-        wheelOrigin = string.Create(CultureInfo.InvariantCulture,
-            $"{{\"type\":\"mouseWheel\",\"x\":{point.X / zoom},\"y\":{point.Y / zoom},\"modifiers\":{(shift ? 8 : 0)}");
+        if (wheelOrigin == null || wheelLocation != (point, zoom, shift))
+        {
+            wheelLocation = (point, zoom, shift);
+            wheelOrigin = string.Create(CultureInfo.InvariantCulture,
+                $"{{\"type\":\"mouseWheel\",\"x\":{point.X / zoom},\"y\":{point.Y / zoom},\"modifiers\":{(shift ? 8 : 0)}");
+        }
+        wheelInputTimestamp = Stopwatch.GetTimestamp();
         (wheelMotion ??= new()).Add(travel);
         if (!wheelRendering)
         {
             wheelRendering = true;
-            CompositionTarget.Rendering += SendWheelFrame;
+            // Send the initial delta before waking WPF's render loop.
+            // A synchronous failure or settled step needs no subscriptions.
             RequestWheelStep();
+            if (wheelRendering)
+            {
+                CompositionTarget.Rendering += SendWheelFrame;
+                wheelRecovery ??= new DispatcherTimer(TimeSpan.FromMilliseconds(32),
+                    DispatcherPriority.Input, RecoverWheelFrame, control.Dispatcher);
+                wheelRecovery.Start();
+            }
         }
         else if (Stopwatch.GetElapsedTime(wheelTimestamp).TotalMilliseconds >= 7)
             RequestWheelStep();
@@ -48,6 +65,7 @@ internal sealed partial class TabPage
         if (wheelRendering)
         {
             CompositionTarget.Rendering -= SendWheelFrame;
+            wheelRecovery?.Stop();
             wheelRendering = false;
         }
         wheelMotion = null;
@@ -62,6 +80,15 @@ internal sealed partial class TabPage
         if (args is not RenderingEventArgs tick || lastWheelFrame == tick.RenderingTime) return;
         lastWheelFrame = tick.RenderingTime;
         RequestWheelStep();
+    }
+
+    // WPF can stop sending render ticks while the page is busy. A fast
+    // acknowledgement then has no next frame to hand the spring back to.
+    // Only bridge missing ticks, through the same bounded dispatch queue.
+    private void RecoverWheelFrame(object? sender, EventArgs args)
+    {
+        if (wheelRendering && Stopwatch.GetElapsedTime(wheelTimestamp).TotalMilliseconds >= 28)
+            RequestWheelStep();
     }
 
     private void RequestWheelStep()
@@ -86,9 +113,11 @@ internal sealed partial class TabPage
         var now = Stopwatch.GetTimestamp();
         // Start with a visible step even on a single-line wheel setting.
         // Subtract it from the same spring so total travel stays exact.
-        var dt = wheelTimestamp == 0 ? WheelGlide.FirstStep : Stopwatch.GetElapsedTime(wheelTimestamp, now).TotalSeconds;
+        var inputAge = Stopwatch.GetElapsedTime(wheelInputTimestamp, now).TotalSeconds;
+        var dt = wheelTimestamp == 0 ? Math.Max(WheelGlide.FirstStep, inputAge) :
+            Stopwatch.GetElapsedTime(wheelTimestamp, now).TotalSeconds;
         wheelTimestamp = now;
-        var frame = motion.Step(dt);
+        var frame = motion.Step(dt, inputAge);
         if (frame.Settled) StopWheelGlide();
         if (frame.X == 0 && frame.Y == 0) return;
 

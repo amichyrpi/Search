@@ -89,13 +89,20 @@ internal sealed class ScrollGlide
     private void Wheel(object sender, MouseWheelEventArgs args)
     {
         if (args.Handled || args.OriginalSource is not DependencyObject source) return;
+        // With native scrolling there is no need to walk the visual tree
+        // looking for nested editors on every wheel notification.
+        if (!smooth())
+        {
+            if (spring != null) Stop();
+            return;
+        }
         // Nested code editors and lists keep their own wheel.
         for (var item = source; item != scroll && item is Visual; item = VisualTreeHelper.GetParent(item))
             if (item is ScrollViewer) return;
         var modifiers = Keyboard.Modifiers;
         var shift = (modifiers & ModifierKeys.Shift) != 0;
         if ((shift ? scroll.ScrollableWidth : scroll.ScrollableHeight) <= 0 ||
-            WheelGlide.Travel(args.Delta, SystemParameters.WheelScrollLines, smooth(), args.StylusDevice != null,
+            WheelGlide.Travel(args.Delta, SystemParameters.WheelScrollLines, true, args.StylusDevice != null,
                 (modifiers & ~ModifierKeys.Shift) != ModifierKeys.None, shift, !SystemParameters.ClientAreaAnimation) is not { } delta)
         {
             Stop();

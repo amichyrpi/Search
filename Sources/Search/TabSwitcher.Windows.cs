@@ -44,7 +44,7 @@ internal sealed partial class BrowserWindow
     }
 
     private sealed record CardView(Border Frame, Button Pick, Border? Selection,
-        DockPanel Caption, FrameworkElement Visual, Dictionary<Tab, Border> Pictures)
+        DockPanel Caption, FrameworkElement Visual, Border Picture, Dictionary<Tab, Border>? Partners)
     {
         internal Button? Close;
         private TextBlock? muted, recording;
@@ -84,7 +84,7 @@ internal sealed partial class BrowserWindow
     private readonly HashSet<Card> switcherRecording = [];
     private readonly Dictionary<Guid, SwitcherPicture> switcherPreviews = [];
     // Give quick taps time to release Ctrl without flashing the panel.
-    private readonly DispatcherTimer revealSwitcher = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(32) };
+    private readonly DispatcherTimer revealSwitcher = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(24) };
     private readonly DispatcherTimer pictureSwitcher = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private Grid? switcherSurface;
     private Size switcherSize;
@@ -116,13 +116,18 @@ internal sealed partial class BrowserWindow
         if (regular is { Active: not null } && regular.Active.Private == active.Private)
             foreach (var tab in regular.browser.SwitcherTabs(tab => tab.Suspended))
             {
-                var split = regular.browser.Space.Splits.Find(pair => pair.FirstOrDefault() == tab.Id);
-                var partners = split?.Skip(1).Select(id => regular.browser.Space.Tabs.Find(member =>
-                    member.Id == id && member.Private == tab.Private)).OfType<Tab>().ToArray() ?? [];
-                yield return new(regular, tab, partners);
+                var space = regular.browser.Space;
+                yield return new(regular, tab, space.Splits.Count == 0 ? [] : SplitPartners(space, tab));
             }
         if (!LittlePreview)
             foreach (var moon in Moons()) yield return moon;
+
+        static Tab[] SplitPartners(Workspace space, Tab tab)
+        {
+            var split = space.Splits.Find(pair => pair.FirstOrDefault() == tab.Id);
+            return split?.Skip(1).Select(id => space.Tabs.Find(member =>
+                member.Id == id && member.Private == tab.Private)).OfType<Tab>().ToArray() ?? [];
+        }
 
         IEnumerable<Card> Moons() => PrivateWindow || active.Private ? [] : app.SwitcherMoons(CurrentProfile)
             .Where(window => window != this)
@@ -192,7 +197,12 @@ internal sealed partial class BrowserWindow
             ((Action)BuildSwitcher).Method.MethodHandle,
             ((Func<Card, double, double, double, Border>)BuildSwitcherCard).Method.MethodHandle,
             ((Action<bool>)HighlightCard).Method.MethodHandle,
-            ((Func<Card, Button>)SwitcherClose).Method.MethodHandle
+            ((Func<Card, Button>)SwitcherClose).Method.MethodHandle,
+            ((Func<Card, Tab, Border>)SwitcherPictureCell).Method.MethodHandle,
+            ((Func<FrameworkElement, double, double, string, Border>)SwitcherPanel).Method.MethodHandle,
+            ((Func<double, bool, FrameworkElement>)SwitcherLegend).Method.MethodHandle,
+            ((Func<Tab, double, FrameworkElement>)SwitcherMark).Method.MethodHandle,
+            ((Action<Border>)StyleSwitcherSelection).Method.MethodHandle
         ];
         ThreadPool.QueueUserWorkItem(static methods =>
         {
@@ -402,14 +412,22 @@ internal sealed partial class BrowserWindow
                 // Move one hit target without rebuilding the button template
                 // or remeasuring two cards on each keystroke.
                 var offset = (TranslateTransform)gridClose.RenderTransform;
-                offset.X = x;
-                offset.Y = y;
+                // This hit target already holds the last destination. A
+                // horizontal step needn't update either vertical transform.
+                if (!slide || offset.X != x)
+                {
+                    offset.X = x;
+                    Design.Slide(switcherOffset, TranslateTransform.XProperty, x, glide: true, animate: slide, maxDurationMs: 200);
+                }
+                if (!slide || offset.Y != y)
+                {
+                    offset.Y = y;
+                    Design.Slide(switcherOffset, TranslateTransform.YProperty, y, glide: true, animate: slide, maxDurationMs: 200);
+                }
                 gridClose.CommandParameter = chosen;
                 var label = "Close " + chosen.Tab.Label;
-                AutomationProperties.SetName(gridClose, label);
-                gridClose.ToolTip = label;
-                Design.Slide(switcherOffset, TranslateTransform.XProperty, x, glide: true, animate: slide, maxDurationMs: 200);
-                Design.Slide(switcherOffset, TranslateTransform.YProperty, y, glide: true, animate: slide, maxDurationMs: 200);
+                if (AutomationProperties.GetName(gridClose) != label) AutomationProperties.SetName(gridClose, label);
+                if (gridClose.ToolTip as string != label) gridClose.ToolTip = label;
             }
         }
         if (switcherKeepHint != null) switcherKeepHint.Visibility = chosen.Moon ? Visibility.Visible : Visibility.Hidden;
@@ -610,27 +628,29 @@ internal sealed partial class BrowserWindow
         }
     }
 
+    private Border SwitcherPictureCell(Card card, Tab tab)
+    {
+        var cell = new Border { ClipToBounds = true };
+        AutomationProperties.SetAutomationId(cell, "TabSwitcherPicture");
+        Design.Use(cell, Border.BackgroundProperty, "Hover");
+        cell.Child = card.Owner.SwitcherPreview(tab) is { } image
+            ? new Image { Source = image, Stretch = Stretch.UniformToFill }
+            : card.Owner.SwitcherMark(tab, card.Moon ? 18 : 26);
+        return cell;
+    }
+
     private Border BuildSwitcherCard(Card card, double width, double previewHeight, double height)
     {
         var moon = card.Moon;
         var inset = moon ? 6 : 8;
-        var pictures = new Dictionary<Tab, Border>();
-        Border Picture(Tab tab)
-        {
-            var cell = new Border { ClipToBounds = true };
-            pictures[tab] = cell;
-            AutomationProperties.SetAutomationId(cell, "TabSwitcherPicture");
-            Design.Use(cell, Border.BackgroundProperty, "Hover");
-            cell.Child = card.Owner.SwitcherPreview(tab) is { } image
-                ? new Image { Source = image, Stretch = Stretch.UniformToFill }
-                : card.Owner.SwitcherMark(tab, moon ? 18 : 26);
-            return cell;
-        }
-
-        // Only split views need a grid of panes.
-        FrameworkElement visual = Picture(card.Tab);
+        // Most cards have one picture. Only split views need a lookup
+        // for independent previews arriving after the panel has opened.
+        var picture = SwitcherPictureCell(card, card.Tab);
+        Dictionary<Tab, Border>? partners = null;
+        FrameworkElement visual = picture;
         if (card.Partners.Count > 0)
         {
+            partners = new(card.Partners.Count);
             var panes = new Grid();
             panes.ColumnDefinitions.Add(new ColumnDefinition());
             panes.Children.Add(visual);
@@ -638,7 +658,7 @@ internal sealed partial class BrowserWindow
             {
                 panes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
                 panes.ColumnDefinitions.Add(new ColumnDefinition());
-                var cell = Picture(partner);
+                var cell = partners[partner] = SwitcherPictureCell(card, partner);
                 Grid.SetColumn(cell, panes.ColumnDefinitions.Count - 1);
                 panes.Children.Add(cell);
             }
@@ -695,8 +715,8 @@ internal sealed partial class BrowserWindow
             VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true
         };
         AutomationProperties.SetAutomationId(frame, moon ? "TabSwitcherMoonCard" : "TabSwitcherCard");
-        var view = switcherViews[card] = new CardView(frame, pick, selection, caption, visual, pictures);
-        if (card.Tab.Muted || card.Partners.Any(tab => tab.Muted)) view.SetMuted(true);
+        var view = switcherViews[card] = new CardView(frame, pick, selection, caption, visual, picture, partners);
+        if (card.Tab.Muted || card.Partners.Count > 0 && card.Partners.Any(tab => tab.Muted)) view.SetMuted(true);
         if (switcherRecording.Contains(card)) view.ShowRecording();
         return frame;
     }
@@ -869,7 +889,9 @@ internal sealed partial class BrowserWindow
             var image = owner.SwitcherPreview(tab) ?? await page.PrepareSwitcherPreview();
             if (image == null || switcherSurface != surface || !card.Available || page.IsDisposed ||
                 page.SleepDocument != navigation || tab.Url != url || owner.web.GetValueOrDefault(tab.Id) != page ||
-                !switcherViews.TryGetValue(card, out var view) || !view.Pictures.TryGetValue(tab, out var cell)) return;
+                !switcherViews.TryGetValue(card, out var view)) return;
+            var cell = card.Tab == tab ? view.Picture : view.Partners?.GetValueOrDefault(tab);
+            if (cell == null) return;
             owner.RememberSwitcherDeparture(tab.Id, image);
             if (cell.Child is not Image current || current.Source != image)
                 cell.Child = new Image { Source = image, Stretch = Stretch.UniformToFill };

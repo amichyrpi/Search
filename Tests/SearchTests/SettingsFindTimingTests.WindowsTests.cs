@@ -64,6 +64,17 @@ internal static partial class SmokeTest
                 !VisualChildren(view).OfType<TextBlock>().Any(label => label.Text == "Settings matching “a”"),
                 "A broad search yields to the next keystroke and does not append stale results.");
 
+            // Scrolling into lazily created groups must still materialize the
+            // real editors, including standalone cards without SettingsRow IDs.
+            search.Text = "a";
+            await WaitForSettingsSearch(window, view, search.Text, token);
+            Check(VisualChildren(view).OfType<StackPanel>().Any(panel =>
+                    AutomationProperties.GetAutomationId(panel) == "ThemesPage"),
+                "Scrolling through a broad search builds the theme preview.");
+            Check(VisualChildren(view).OfType<Button>().Any(button =>
+                    AutomationProperties.GetName(button) == "Add extension from link"),
+                "Scrolling through a broad search builds the Web Store editor.");
+
             // Merged rows have child labels in Windows. Require an actual child,
             // not a breadcrumb or a match in the index that renders nothing.
             var missing = new List<string>();

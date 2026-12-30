@@ -32,6 +32,7 @@ internal sealed partial class BrowserWindow
         if (closed || Welcoming) return;
         var wasVisible = wasColumnVisible == true;
         if (draggingWidth != null) return; // Keep capture on the resize thumb until release.
+        spareHome = null;
         looseTabRun = null;
         refreshBookmarkDoor = null;
         chromeRefreshPending = false;
@@ -233,7 +234,16 @@ internal sealed partial class BrowserWindow
         var wasHome = previous.Url == Address.Blank && !web.ContainsKey(previous.Id);
         var home = next.Url == Address.Blank && !web.ContainsKey(next.Id);
         if (wasHome != home && HomeChangesColumn) return false;
-        // An address commit changes the existing row without moving selection.
+        // On a live address commit, share the row refresh with WebView2's
+        // navigation events. Keep the address in sync even if an editor opens
+        // before the queued refresh. Home and actual switches update inline.
+        if (previous == next && !next.Suspended && web.GetValueOrDefault(next.Id) is
+            { View.IsVisible: true, Core: not null } live && paneBorders[0].Child == live.View)
+        {
+            if (addressAnchor is Button field) RefreshRestingAddress(field);
+            QueuePageChrome(next);
+            return true;
+        }
         if (previous == next ? !run.RefreshRow(next) : !run.Switch(previous, next, scroller)) return false;
         RefreshColumnPage();
         RestoreHints();
@@ -1840,16 +1850,14 @@ internal sealed partial class BrowserWindow
         // Keep the full-size hit target in layout and automation. Scrolling
         // through a long column needn't create a glyph for every hidden X.
         var arc = ArcColumn;
-        var button = Design.Button("", title, close);
-        button.Content = null;
-        button.Template = OpenedIconButton.Value;
-        button.DataContext = tileControl;
-        button.Width = 30;
-        button.MinHeight = button.Height = SidebarRowHeight;
-        button.Padding = new Thickness(0);
-        button.Visibility = Visibility.Hidden;
-        button.Opacity = 0;
-        button.IsHitTestVisible = button.IsTabStop = false;
+        var button = new Button
+        {
+            Template = OpenedIconButton.Value, DataContext = tileControl, ToolTip = title, BorderBrush = Brushes.Transparent,
+            Width = 30, MinHeight = SidebarRowHeight, Height = SidebarRowHeight, Padding = new Thickness(0),
+            Visibility = Visibility.Hidden, Opacity = 0, IsHitTestVisible = false, IsTabStop = false
+        };
+        AutomationProperties.SetName(button, title);
+        button.Click += (_, _) => close();
         button.IsVisibleChanged += FirstShow;
         return button;
 

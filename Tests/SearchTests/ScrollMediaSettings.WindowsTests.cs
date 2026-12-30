@@ -79,7 +79,17 @@ internal static partial class SmokeTest
                 "The local video is playing before the scroll gesture.", token);
             window.Activate();
             await Idle(window, token);
-            await page.CheckVideoCursor(token);
+            // Real pointer movement over the test page would legitimately
+            // reset the idle timer in the middle of the synthetic gesture.
+            var left = window.Left;
+            try
+            {
+                window.Left = SystemParameters.VirtualScreenLeft - window.ActualWidth - 200;
+                await Idle(window, token);
+                await page.CheckVideoCursor(token);
+            }
+            finally { window.Left = left; }
+            await Idle(window, token);
             Check(window.IsActive, "The scroll-to-picture-in-picture test uses a foreground browser window.");
             await page.Execute("scrollTo(0, 1000)");
             await Task.Delay(450, token);

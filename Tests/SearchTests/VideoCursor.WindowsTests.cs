@@ -44,8 +44,10 @@ internal sealed partial class TabPage
             await Task.Delay(CursorIdleMs + 100, limit.Token);
             control.Cursor = hidden;
             VideoPointerMoved(new Point(52, 30));
-            if (Query() != hidden || Keyboard.FocusedElement != focus)
-                throw new InvalidOperationException("Idle hiding resumes without changing keyboard focus.");
+            if (Query() != hidden)
+                throw new InvalidOperationException("Idle hiding did not resume after the last pointer motion.");
+            if (Keyboard.FocusedElement != focus)
+                throw new InvalidOperationException("Keyboard focus changed during the video cursor check.");
             VideoPointerMoved(new Point(53, 30));
             if (Query() != Cursors.Arrow) throw new InvalidOperationException("Movement after idle reveals the pointer.");
             ResetVideoPointer();

@@ -93,10 +93,20 @@ internal sealed partial class TabPage
             if (!out) seen = true;
             settle();
           }, {threshold:.55});
+          // A sustained scroll can produce hundreds of callbacks. Keep one
+          // timer and extend its deadline instead of replacing it each frame.
+          let deadline;
           function settle() {
-            clearTimeout(timer);
-            if ((out && seen) === told) return;
-            timer = setTimeout(() => {
+            if ((out && seen) === told) {
+              if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
+              return;
+            }
+            deadline = performance.now() + 250;
+            if (timer !== undefined) return;
+            timer = setTimeout(function check() {
+              const remaining = deadline - performance.now();
+              if (remaining > 0) { timer = setTimeout(check, remaining); return; }
+              timer = undefined;
               const past = out && seen;
               if (!video || past === told || document.hidden) return;
               if (past && (performance.now() - scrolled > 800 || video.paused || video.ended ||
@@ -111,6 +121,7 @@ internal sealed partial class TabPage
             const candidate = window.__searchFloat.candidate(true);
             if (!candidate || candidate === video) return;
             clearTimeout(timer);
+            timer = undefined;
             observer.disconnect();
             if (!video) watchScroll();
             video = candidate;

@@ -55,10 +55,28 @@ internal sealed partial class BrowserWindow
     private void SetCompletion(History.Ending? value)
     {
         completion = value;
-        if (hint == null) return;
+        if (hint == null)
+        {
+            if (address is { IsLoaded: true } field) AttachCompletion(field);
+            return;
+        }
         hint.Suffix = value?.Suffix ?? "";
         hint.InvalidateVisual();
     }
+
+    // Most visits to Home never display a suffix. Only attach an adorner
+    // when there is text to draw, including offers ready before Loaded.
+    private void AttachCompletion(TextBox field)
+    {
+        if (hint != null || address != field || completion is not { Suffix.Length: > 0 } ending ||
+            AdornerLayer.GetAdornerLayer(field) is not { } layer) return;
+        var suffix = new CompletionText(field) { IsHitTestVisible = false, Suffix = ending.Suffix };
+        hint = suffix;
+        layer.Add(suffix);
+        field.SelectionChanged += (_, _) => suffix.InvalidateVisual();
+        field.IsKeyboardFocusedChanged += (_, _) => suffix.InvalidateVisual();
+    }
+
     internal bool FloatingAddressVisible => address != null && addressFloating;
     internal bool AddressEditorOpen => address != null;
     internal bool Launching => launching;
@@ -147,14 +165,7 @@ internal sealed partial class BrowserWindow
         address = box;
         AddHandler(Mouse.PreviewMouseDownEvent, new MouseButtonEventHandler(OutsideAddress), handledEventsToo: true);
         UpdateHomeField();
-        box.Loaded += (_, _) =>
-        {
-            if (address != box || AdornerLayer.GetAdornerLayer(box) is not { } layer) return;
-            hint = new CompletionText(box) { IsHitTestVisible = false, Suffix = completion?.Suffix ?? "" };
-            layer.Add(hint);
-        };
-        box.SelectionChanged += (_, _) => hint?.InvalidateVisual();
-        box.IsKeyboardFocusedChanged += (_, _) => hint?.InvalidateVisual();
+        box.Loaded += (_, _) => AttachCompletion(box);
         box.PreviewMouseWheel += (_, args) =>
         {
             if (!box.IsKeyboardFocused || box.ExtentWidth <= box.ViewportWidth) return;
@@ -215,16 +226,17 @@ internal sealed partial class BrowserWindow
         AutomationProperties.SetName(offers, switchMode ? "Open tabs" : "Address suggestions");
         addressOffers = offers;
         suggestions.Children.Add(offers);
-        var note = Design.Text("", "Muted", 13);
-        note.Margin = new Thickness(12, 9, 12, 9);
-        note.Visibility = Visibility.Collapsed;
-        suggestions.Children.Add(note);
-        switcherNote = switching ? note : null;
-        var popup = MakeAddressSuggestions(suggestions, anchored);
+        if (switching)
+        {
+            switcherNote = Design.Text("", "Muted", 13);
+            switcherNote.Margin = new Thickness(12, 9, 12, 9);
+            switcherNote.Visibility = Visibility.Collapsed;
+            suggestions.Children.Add(switcherNote);
+        }
         if (anchored)
-            ShowInlineAddress(barAnchor!, box, editor, popup, tabRow != null);
+            ShowInlineAddress(barAnchor!, box, editor, MakeAddressSuggestions(suggestions, inline: true), tabRow != null);
         else
-            ShowFloatingAddress(stack, box, editor, popup);
+            ShowFloatingAddress(stack, box, editor, suggestions);
         var editing = !switchMode && !newTab && Active?.Url == Address.Blank ? Active : null;
         box.TextChanged += (_, _) =>
         {
@@ -992,14 +1004,16 @@ internal sealed partial class BrowserWindow
             UpdateHomeField();
         }
         addressOffers = null;
-        overlay.Visibility = Visibility.Collapsed;
-        overlay.Children.Clear();
-        if (returnKeys)
+        if (overlay.Visibility != Visibility.Collapsed) overlay.Visibility = Visibility.Collapsed;
+        if (overlay.Children.Count != 0) overlay.Children.Clear();
+        // A tab switch can finish before this callback runs. The new
+        // destination already gets its own focus request from Select.
+        if (returnKeys && (peek ?? ActivePage) is { } page)
             _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
             {
                 if (!closed && IsActive && address == null && overlay.Visibility == Visibility.Collapsed &&
-                    Keyboard.FocusedElement is null or Window or FrameworkElement { IsLoaded: false })
-                    (peek ?? ActivePage)?.FocusPage();
+                    (peek ?? ActivePage) == page && Keyboard.FocusedElement is null or Window or FrameworkElement { IsLoaded: false })
+                    page.FocusPage();
             });
     }
 

@@ -28,6 +28,10 @@ internal static class PageScripts
     internal const string BrowserSheetSelector = "[data-office-browser-sheet]";
     internal const string BrowserSheetMarker = BrowserSheetSelector + " {}";
 
+    // Only immutable bundled resources are shared. Profile, channel and
+    // permission values are still read when installing each page's script.
+    internal static void PrepareTemplate() => _ = StartWithScroll;
+
     internal static string DocumentStart(Preferences prefs, Library library, string privateHost,
         SitePreferences? privateSite, string channel, bool peekWindow = false)
     {

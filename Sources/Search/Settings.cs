@@ -442,6 +442,7 @@ internal sealed partial class WpfSettings : UserControl
         StopShortcutRecording();
         shortcutHunt = null;
         advancedDisclosure = null;
+        themePage = null;
         var query = search.Text.Trim();
         var searching = query.Length != 0;
         compactCategory.Text = current;
@@ -461,6 +462,7 @@ internal sealed partial class WpfSettings : UserControl
         {
             searchComplete = false;
             var counts = new Dictionary<string, int>();
+            var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             var page = 0;
             AddSearchBatch();
             return;
@@ -478,7 +480,7 @@ internal sealed partial class WpfSettings : UserControl
                 while (page < Categories.Length)
                 {
                     var name = Categories[(++page) % Categories.Length].Name;
-                    counts[name] = AddPageContent(name, query, pacedSearch);
+                    counts[name] = AddPageContent(name, query, terms, pacedSearch);
                     if (pacedSearch && counts[name] > 0) QueueVisibleGroups();
                     if (pacedSearch && page < Categories.Length &&
                         (first && counts[name] > 0 || System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds >= 4))
@@ -487,7 +489,7 @@ internal sealed partial class WpfSettings : UserControl
                         return;
                     }
                 }
-                AddAlwaysOnNotes(query, counts, pacedSearch);
+                AddAlwaysOnNotes(terms, counts, pacedSearch);
                 if (contentRows.Children.Count == 0)
                 {
                     var nothing = Design.Text("No setting called that. Try other words, like dark, tabs or video", "Muted");
@@ -500,7 +502,7 @@ internal sealed partial class WpfSettings : UserControl
             }
         }
         searchComplete = true;
-        AddPageContent(current, "");
+        AddPageContent(current, "", []);
         destination = null;
         UpdateSearchRail(null);
     }
@@ -530,33 +532,49 @@ internal sealed partial class WpfSettings : UserControl
             var selected = !searching && name == current;
             if (selected) Design.Slide(selectionOffset, TranslateTransform.YProperty, y, glide: true, animate: wasVisible);
             if (selected) button.Resources["Hover"] = Brushes.Transparent;
-            else button.Resources.Remove("Hover");
+            else if (button.Resources.Contains("Hover")) button.Resources.Remove("Hover");
             UpdateRailInk(name, wasVisible && !searching);
-            text.FontWeight = selected ? FontWeights.Medium : FontWeights.Normal;
-            unread.Visibility = name == WhatsNewPage && !searching && app.HasUnreadWhatsNew
+            var weight = selected ? FontWeights.Medium : FontWeights.Normal;
+            if (text.FontWeight != weight) text.FontWeight = weight;
+            var unreadVisibility = name == WhatsNewPage && !searching && app.HasUnreadWhatsNew
                 ? Visibility.Visible : Visibility.Collapsed;
+            if (unread.Visibility != unreadVisibility) unread.Visibility = unreadVisibility;
             var matches = counts?.GetValueOrDefault(name) ?? 0;
-            badge.Visibility = matches > 0 ? Visibility.Visible : Visibility.Collapsed;
-            count.Text = matches.ToString(CultureInfo.CurrentCulture);
-            ((FrameworkElement)button.Content).Opacity = searching && matches == 0 && !SystemParameters.HighContrast ? .4 : 1;
-            AutomationProperties.SetItemStatus(button, searching
+            var opacityGoal = searching && matches == 0 && !SystemParameters.HighContrast ? .4 : 1;
+            var content = (FrameworkElement)button.Content;
+            if (content.Opacity != opacityGoal) content.Opacity = opacityGoal;
+            var status = searching
                 ? matches switch { 0 => "No matches", 1 => "1 match", _ => $"{matches} matches" }
-                : selected ? "Selected" : "");
+                : selected ? "Selected" : "";
+            if (AutomationProperties.GetItemStatus(button) != status)
+                AutomationProperties.SetItemStatus(button, status);
+            var visibility = matches > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (badge.Visibility != visibility) badge.Visibility = visibility;
+            if (matches > 0)
+            {
+                var number = matches.ToString(CultureInfo.CurrentCulture);
+                if (count.Text != number) count.Text = number;
+            }
             y += button.Height + button.Margin.Bottom;
         }
     }
 
-    private void RenderCategory(string category, string query)
+    private void RenderCategory(string category, string query, string[] terms)
     {
         pendingSection = null;
         sectionTitle = null;
         sectionIcon = Categories.First(item => item.Name == category).Icon;
-        var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        bool Found(string title)
+        bool Found(string title) => MatchFields(title, null, null, null);
+        bool MatchFields(string title, string? detail, string? description, string? keywords)
         {
-            var text = $"{title} {category} {sectionTitle} {(renderingAdvanced ? "advanced" : "")}";
-            return terms.All(term => term.Length == 1 ? Fuzzy.StartsWord(term, text) :
-                text.Contains(term, StringComparison.OrdinalIgnoreCase));
+            foreach (var term in terms)
+                if (!SettingEntry.Contains(title, term) && !SettingEntry.Contains(category, term) &&
+                    (sectionTitle == null || !SettingEntry.Contains(sectionTitle, term)) &&
+                    (detail == null || !SettingEntry.Contains(detail, term)) &&
+                    (description == null || !SettingEntry.Contains(description, term)) &&
+                    (keywords == null || !SettingEntry.Contains(keywords, term)) &&
+                    (!renderingAdvanced || !SettingEntry.Contains("advanced", term))) return false;
+            return true;
         }
         bool MatchRow(string title, string words = "")
         {
@@ -568,10 +586,10 @@ internal sealed partial class WpfSettings : UserControl
             if (Index.ByName.TryGetValue(title, out var row))
             {
                 if (title == row.Label && title != "Spaces")
-                    return row.Matches(terms, $"{sectionTitle} {(renderingAdvanced ? "advanced" : "")} {words}");
-                return Found($"{title} {RowPresentation(title).Detail} {row.Text} {words}");
+                    return row.Matches(terms, words, sectionTitle, renderingAdvanced);
+                return MatchFields(title, RowPresentation(title).Detail, row.Text, words);
             }
-            return Found($"{title} {RowPresentation(title).Detail} {Explanation(title)} {words}");
+            return MatchFields(title, RowPresentation(title).Detail, Explanation(title), words);
         }
         switch (category)
         {
@@ -586,21 +604,24 @@ internal sealed partial class WpfSettings : UserControl
                 if (Prefs.EmailLinks != Webmail.WindowsDefault || query.Length != 0)
                     DefaultAction("Make Search open email links", mail: true);
                 if (MatchRow("Bring things over", "general.import import browser migrate chrome firefox arc zen open tabs extensions passwords csv export settings"))
-                {
-                    var bring = Design.Button(Design.Text("Bring Things Over…"), "Bring Things Over…",
-                        browser.BringThingsOver, "Tile");
-                    AutomationProperties.SetAutomationId(bring, "general.import");
-                    Row("Bring things over", bring);
-                }
+                    RowFrom("Bring things over", () =>
+                    {
+                        var bring = Design.Button(Design.Text("Bring Things Over…"), "Bring Things Over…",
+                            browser.BringThingsOver, "Tile");
+                        AutomationProperties.SetAutomationId(bring, "general.import");
+                        return bring;
+                    });
                 Section("Sync and other devices", "\uE753");
                 if (MatchRow("Sync devices through a folder", "shared folder bookmarks spaces pins settings"))
-                    AddFolderSyncSettings();
+                    RowFrom("Sync devices through a folder", FolderSyncControl);
                 Section("Downloads", "arrow.down.circle");
                 Button("Download folder", "Change…", ChooseDownloads);
                 if (!browser.PrivateWindow)
                 {
-                    if (MatchRow("Profile download folder", "save to " + ReleaseWords("downloads.folder"))) DestinationRow(false);
-                    if (Prefs.UsesSpaces && MatchRow("Space download folder", "save to " + ReleaseWords("downloads.folder"))) DestinationRow(true);
+                    if (MatchRow("Profile download folder", "save to " + ReleaseWords("downloads.folder")))
+                        RowFrom("Profile download folder", () => DestinationControl(false));
+                    if (Prefs.UsesSpaces && MatchRow("Space download folder", "save to " + ReleaseWords("downloads.folder")))
+                        RowFrom("Space download folder", () => DestinationControl(true));
                 }
                 Toggle("Ask where to save each download", Prefs.AskToSaveDownloads, value => { Prefs.AskToSaveDownloads = value; Render(); });
                 Advanced(category, query, () =>
@@ -629,39 +650,7 @@ internal sealed partial class WpfSettings : UserControl
                         keywords: screenshotKeywords, rerender: true);
                     if ((Prefs.ScreenshotsInDownloads || query.Length != 0) &&
                         (MatchRow(screenshotTitle, screenshotKeywords) || Found("Screenshots folder capture directory")))
-                    {
-                        var folder = app.ScreenshotDownloadsFolder(Prefs.ScreenshotFolder);
-                        var choices = new StackPanel { Orientation = Orientation.Horizontal };
-                        choices.Children.Add(Design.ActionPill("Change…", "Change Screenshots folder", () =>
-                        {
-                            if (app.IsTest) return;
-                            var picker = new OpenFolderDialog { Title = "Screenshots folder", InitialDirectory = folder };
-                            if (picker.ShowDialog(browser) != true) return;
-                            Prefs.ScreenshotFolder = picker.FolderName;
-                            Changed();
-                            Render();
-                        }));
-                        if (!string.IsNullOrEmpty(Prefs.ScreenshotFolder))
-                            choices.Children.Add(Design.ActionPill("Reset", "Use the Windows Screenshots folder", () =>
-                            {
-                                Prefs.ScreenshotFolder = "";
-                                Changed();
-                                Render();
-                            }));
-                        if (choices.Children.Count > 1) ((Button)choices.Children[1]).Margin = new Thickness(8, 0, 0, 0);
-                        var status = Design.Text("", "Muted", 11.5);
-                        status.TextWrapping = TextWrapping.Wrap;
-                        AutomationProperties.SetAutomationId(status, "ScreenshotFolderStatus");
-                        void RefreshStatus()
-                        {
-                            status.Text = app.ScreenshotWatchError ?? "";
-                            status.Visibility = status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                        }
-                        status.Loaded += (_, _) => { app.ScreenshotWatchStatusChanged += RefreshStatus; RefreshStatus(); };
-                        status.Unloaded += (_, _) => app.ScreenshotWatchStatusChanged -= RefreshStatus;
-                        RefreshStatus();
-                        Row("Screenshots folder", choices, subrow: folder, below: status);
-                    }
+                        AddRow("Screenshots folder", ScreenshotFolderRow);
                     Choice("Open Downloads", Prefs.DownloadsOpening, value => Prefs.DownloadsOpening = value);
                     Toggle("Preview Markdown files", Prefs.PreviewMarkdown, value => Prefs.PreviewMarkdown = value);
                     Section("Your earlier choices", "clock.arrow.circlepath");
@@ -670,8 +659,8 @@ internal sealed partial class WpfSettings : UserControl
                         if (!Found($"{choice.Title} earlier choices retired {choice.Id} {choice.Key} {choice.Words}")) continue;
                         var line = new TabSettingLine("earlier." + choice.Key, choice.Title, choice.Read(Prefs),
                             value => choice.Write(Prefs, value), choice.Words);
-                        Row(choice.Title, TabLineToggle(line),
-                            presentation: (choice.Icon, "On by default. Search keeps your earlier choice."));
+                        AddRow(choice.Title, () => BuildRow(choice.Title, TabLineToggle(line), false, false, null,
+                            (choice.Icon, "On by default. Search keeps your earlier choice."), null));
                     }
                 });
                 break;
@@ -712,9 +701,18 @@ internal sealed partial class WpfSettings : UserControl
                     requirement: "Only with Roomier tabs on and titles in the column");
                 if ((sideTitles || query.Length != 0) && MatchRow("Pinned square corners", "sharp boxy rounded round pin corners"))
                 {
-                    var corners = SettingSegments("Pinned square corners", Enum.GetNames<PinCorner>(),
-                        (int)Prefs.PinCorner, index => { Prefs.PinCorner = (PinCorner)index; Changed(); });
-                    ChoiceRow("Pinned square corners", corners, sideTitles, columnTitles);
+                    RowFrom("Pinned square corners", () =>
+                    {
+                        var corners = SettingSegments("Pinned square corners", Enum.GetNames<PinCorner>(),
+                            (int)Prefs.PinCorner, index => { Prefs.PinCorner = (PinCorner)index; Changed(); });
+                        corners.IsEnabled = sideTitles;
+                        if (!sideTitles)
+                        {
+                            corners.Opacity = .45;
+                            AutomationProperties.SetHelpText(corners, columnTitles);
+                        }
+                        return corners;
+                    }, sideTitles ? null : columnTitles);
                 }
                 Pair("Pinned square size", "Compact", "Large", Prefs.PinSize == PinSize.Large,
                     large => Prefs.PinSize = large ? PinSize.Large : PinSize.Compact, "zen tiles essentials", sideTitles, columnTitles);
@@ -865,7 +863,7 @@ internal sealed partial class WpfSettings : UserControl
                     var options = SearchEngine.BuiltIn.Select<SearchEngine, (string, Action?)>(engine =>
                         (engine.Name, () => { Prefs.ChooseSearchEngine(engine); Changed(); Render(); })).ToList();
                     options.Add(("Custom", () => { Prefs.ChooseSearchEngine(Prefs.CustomEngine()); Changed(); Render(); }));
-                    Row("Search engine", Picker("Search engine", Prefs.Engine.IsCustom() ? "Custom" : Prefs.Engine.Name, options));
+                    RowFrom("Search engine", () => Picker("Search engine", Prefs.Engine.IsCustom() ? "Custom" : Prefs.Engine.Name, options));
                 }
                 var customEngine = Prefs.CustomEngine();
                 Edit("Custom search URL with %s", customEngine.Name == "Custom" ? "" : customEngine.Template, value =>
@@ -893,7 +891,7 @@ internal sealed partial class WpfSettings : UserControl
                     options.Insert(0, ("", null));
                     options.Insert(0, ("Off", () => { Prefs.ChooseAlternateSearchEngine(null); Changed(); Render(); }));
                     var active = Prefs.AlternateSearchEngine;
-                    Row("Shift+Enter searches with", Picker("Alternate search engine", active?.IsCustom() == true ? "Custom" : active?.Name ?? "Off", options));
+                    RowFrom("Shift+Enter searches with", () => Picker("Alternate search engine", active?.IsCustom() == true ? "Custom" : active?.Name ?? "Off", options));
                 }
                 var customAlternate = Prefs.CustomEngine(alternate: true);
                 Edit("Custom Shift+Enter search URL with %s", customAlternate.Name == "Custom" ? "" : customAlternate.Template, value =>
@@ -912,7 +910,7 @@ internal sealed partial class WpfSettings : UserControl
                     Button($"Site shortcut · {key}", "Edit " + key, () => EditSiteSearch(key));
                 Section("Links", "link");
                 if (MatchRow("Open links from other apps in", "external small window quick look browser tab"))
-                    Row("Open links from other apps in", Picker("Open links from other apps in",
+                    RowFrom("Open links from other apps in", () => Picker("Open links from other apps in",
                         Prefs.OpenLinksInLittle ? "A small window" : "A browser tab",
                         [("A small window", () => { Prefs.OpenLinksInLittle = true; Changed(); Render(); }),
                          ("A browser tab", () => { Prefs.OpenLinksInLittle = false; Changed(); Render(); })]));
@@ -936,21 +934,27 @@ internal sealed partial class WpfSettings : UserControl
                 if (terms.Length > 0 && MatchRow("Correct spelling as you type", "automatic corrections typing Spelling and Grammar"))
                 {
                     const string label = "Correct spelling as you type";
-                    var spelling = Design.Toggle(label, Prefs.Autocorrect);
-                    spelling.SetBinding(CheckBox.IsCheckedProperty, app.TypingControls.Bind(nameof(Typing.Autocorrect)));
-                    spelling.Click += (_, _) => Changed();
-                    Row(label, spelling);
+                    RowFrom(label, () =>
+                    {
+                        var spelling = Design.Toggle(label, Prefs.Autocorrect);
+                        spelling.SetBinding(CheckBox.IsCheckedProperty, app.TypingControls.Bind(nameof(Typing.Autocorrect)));
+                        spelling.Click += (_, _) => Changed();
+                        return spelling;
+                    });
                 }
                 if (terms.Length > 0 && MatchRow("Show inline predictions", "Windows keyboard typing Spelling and Grammar"))
                 {
                     const string label = "Show inline predictions";
-                    var predictions = Design.Toggle(label, Prefs.InlinePredictions != false);
-                    predictions.SetBinding(CheckBox.IsCheckedProperty, app.TypingControls.Bind(nameof(Typing.InlinePredictions)));
-                    predictions.Click += (_, _) => Changed();
-                    var system = Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
-                        () => App.OpenSystem(Typing.WindowsSettingsUri));
-                    system.HorizontalAlignment = HorizontalAlignment.Left;
-                    Row(label, predictions, below: system);
+                    AddRow(label, () =>
+                    {
+                        var predictions = Design.Toggle(label, Prefs.InlinePredictions != false);
+                        predictions.SetBinding(CheckBox.IsCheckedProperty, app.TypingControls.Bind(nameof(Typing.InlinePredictions)));
+                        predictions.Click += (_, _) => Changed();
+                        var system = Design.Button(Design.Text("Typing settings…"), "Open Windows typing settings",
+                            () => App.OpenSystem(Typing.WindowsSettingsUri));
+                        system.HorizontalAlignment = HorizontalAlignment.Left;
+                        return BuildRow(label, predictions, false, false, null, null, null, system);
+                    });
                 }
                 AddTranslationSettings(Found);
                 if (MatchRow("Your own style for a site", "boost boosts CSS stylesheet customize custom CSS Arc theme"))
@@ -1002,7 +1006,7 @@ internal sealed partial class WpfSettings : UserControl
                 if (MatchRow("Set Up Like Arc", "auto archive tabs after 12 hours floating new tab peek swipe back video pinned rows"))
                     ArcSetupRow();
                 if (MatchRow("Bring Arc's spaces and pins over", "import Arc sidebar"))
-                    Row("Bring Arc's spaces and pins over", Design.Button(Design.Text("Bring Over…"),
+                    RowFrom("Bring Arc's spaces and pins over", () => Design.Button(Design.Text("Bring Over…"),
                         "Import Arc sidebar", () => browser.ImportSpaces(false)));
                 Section("Spaces and profiles", "rectangle.3.group");
                 Toggle("Spaces", Prefs.UsesSpaces, app.SetSpacesEnabled, "workspaces profiles", rerender: true);
@@ -1057,7 +1061,7 @@ internal sealed partial class WpfSettings : UserControl
             case "Passwords":
                 Section("Your passwords", "key");
                 if (Found("Your passwords Open passwords.open saved logins password manager"))
-                    Row("Your passwords", Design.Button(Design.Text("Open…"), "Open saved passwords", browser.OpenPasswords, "Tile"));
+                    RowFrom("Your passwords", () => Design.Button(Design.Text("Open…"), "Open saved passwords", browser.OpenPasswords, "Tile"));
                 Toggle("Offer to save sign-ins", Prefs.SavePasswords, value => Prefs.SavePasswords = value, rerender: true);
                 Toggle("Fill in sign-ins", Prefs.FillsPasswords, value => Prefs.FillsPasswords = value,
                     "passwords.fill", rerender: true);
@@ -1251,7 +1255,7 @@ internal sealed partial class WpfSettings : UserControl
                     AddPersonalExtensions();
                 Section("", "puzzlepiece.extension");
                 if (MatchRow("From another browser", "Bring them over import extensions Chrome Arc Brave"))
-                    Row("From another browser", Design.ActionPill("Bring them over…", "Bring them over…", () => browser.BringThingsOver(true)));
+                    RowFrom("From another browser", () => Design.ActionPill("Bring them over…", "Bring them over…", () => browser.BringThingsOver(true)));
                 if (Found("Installed extensions site access compatibility extensions.sites"))
                 {
                     var host = new StackPanel();
@@ -1407,23 +1411,26 @@ internal sealed partial class WpfSettings : UserControl
         void Edit(string title, string value, Func<string, bool> save)
         {
             if (!MatchRow(title)) return;
-            var input = Design.Entry(title, value);
-            input.Width = 178;
-            input.ToolTip = "Press Enter to save";
-            input.PreviewKeyDown += (_, args) =>
+            RowFrom(title, () =>
             {
-                if (args.Key != Key.Enter) return;
-                if (save(input.Text.Trim())) Changed();
-                args.Handled = true;
-            };
-            var editor = new DockPanel();
-            var button = Design.ActionPill("Save", "Save " + title, () => { if (save(input.Text.Trim())) Changed(); }, filled: true);
-            button.Margin = new Thickness(8, 0, 0, 0);
-            button.VerticalAlignment = VerticalAlignment.Center;
-            DockPanel.SetDock(button, Dock.Right);
-            editor.Children.Add(button);
-            editor.Children.Add(input);
-            Row(title, editor);
+                var input = Design.Entry(title, value);
+                input.Width = 178;
+                input.ToolTip = "Press Enter to save";
+                input.PreviewKeyDown += (_, args) =>
+                {
+                    if (args.Key != Key.Enter) return;
+                    if (save(input.Text.Trim())) Changed();
+                    args.Handled = true;
+                };
+                var editor = new DockPanel();
+                var button = Design.ActionPill("Save", "Save " + title, () => { if (save(input.Text.Trim())) Changed(); }, filled: true);
+                button.Margin = new Thickness(8, 0, 0, 0);
+                button.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(button, Dock.Right);
+                editor.Children.Add(button);
+                editor.Children.Add(input);
+                return editor;
+            });
         }
     }
 
@@ -1510,8 +1517,7 @@ internal sealed partial class WpfSettings : UserControl
         foreach (var look in new[] { Look.Light, Look.Dark, Look.System })
         {
             var picture = Miniature();
-            if (look != Look.Dark) Window(false);
-            if (look != Look.Light) Window(true);
+            picture.Background = LookPictures.Value[look];
             choices.Children.Add(Picture(look == Look.System ? "Auto" : look.ToString(), picture,
                 Prefs.Look == look, () =>
                 {
@@ -1519,27 +1525,45 @@ internal sealed partial class WpfSettings : UserControl
                     Changed();
                     Render();
                 }));
+        }
+        return choices;
+    }
+
+    // The sample palettes do not depend on the app's current theme. Keep
+    // immutable drawings, so repeated matches never rebuild their visual trees.
+    private static readonly Lazy<Dictionary<Look, Brush>> LookPictures = new(() => new()
+    {
+        [Look.Light] = DrawLook(Look.Light), [Look.Dark] = DrawLook(Look.Dark), [Look.System] = DrawLook(Look.System)
+    });
+
+    private static Brush DrawLook(Look look)
+    {
+        var scene = new DrawingGroup();
+        using (var dc = scene.Open())
+        {
+            if (look != Look.Dark) Window(false);
+            if (look == Look.System) dc.PushClip(new RectangleGeometry(new Rect(38, 0, 38, 50)));
+            if (look != Look.Light) Window(true);
+            if (look == Look.System) dc.Pop();
 
             void Window(bool dark)
             {
-                var view = new Canvas { Width = 76, Height = 50 };
-                if (look == Look.System && dark) view.Clip = new RectangleGeometry(new Rect(38, 0, 38, 50));
-                picture.Children.Add(view);
-                Brush Tone(byte light, byte dim)
+                Brush Tone(byte light, byte dim, double opacity = 1)
                 {
                     var v = dark ? dim : light;
-                    return new SolidColorBrush(Color.FromRgb(v, v, v));
+                    return new SolidColorBrush(Color.FromRgb(v, v, v)) { Opacity = opacity };
                 }
-                var ink = Tone(23, 237);
-                view.Background = Tone(237, 43);
-                Mark(view, 6, 13, 14, 3.5, .55, ink);
-                Mark(view, 6, 19.5, 14, 3.5, .20, ink);
-                Mark(view, 25, 5, 46, 40, 1, Tone(255, 28), 3);
-                Mark(view, 30, 10, 20, 3, .40, ink);
-                Mark(view, 30, 15.5, 28, 2.5, .18, ink);
+                dc.DrawRectangle(Tone(237, 43), null, new Rect(0, 0, 76, 50));
+                dc.DrawRoundedRectangle(Tone(23, 237, .55), null, new Rect(6, 13, 14, 3.5), 1.75, 1.75);
+                dc.DrawRoundedRectangle(Tone(23, 237, .20), null, new Rect(6, 19.5, 14, 3.5), 1.75, 1.75);
+                dc.DrawRoundedRectangle(Tone(255, 28), null, new Rect(25, 5, 46, 40), 3, 3);
+                dc.DrawRoundedRectangle(Tone(23, 237, .40), null, new Rect(30, 10, 20, 3), 1.5, 1.5);
+                dc.DrawRoundedRectangle(Tone(23, 237, .18), null, new Rect(30, 15.5, 28, 2.5), 1.25, 1.25);
             }
         }
-        return choices;
+        var brush = new DrawingBrush(scene);
+        brush.Freeze();
+        return brush;
     }
 
     // Settings.swift draws all three pickers at 76 by 50 inside a separate selection ring.
@@ -1567,28 +1591,54 @@ internal sealed partial class WpfSettings : UserControl
     private static Button LayoutPreview(string label, TabLayout layout, SidebarState state, bool right,
         bool selected, Action choose)
     {
-        var view = Miniature();
-        Design.Use(view, Panel.BackgroundProperty, "Wash");
-        var top = layout == TabLayout.AcrossTop;
-        var icons = state == SidebarState.Icons;
-        if (top || !right || icons)
-            for (var i = 0; i < 3; i++)
-                Mark(view, icons ? 7.5 : 5 + i * 4.5, icons ? 5 + i * 4.5 : top ? 5.5 : 5, 3, 3, .25);
-        for (var i = 0; i < 3; i++)
+        var view = new LayoutScene(layout == TabLayout.AcrossTop, state == SidebarState.Icons, right)
         {
-            var opacity = i == 0 ? .55 : .22;
-            if (top) Mark(view, 20 + 17 * i, 5, i == 2 ? 10 : 14, 4, opacity);
-            else if (icons) Mark(view, 6, 21 + i * 9, 6, 6, opacity, radius: 1.5);
-            else Mark(view, right ? 54 : 6, 11 + i * 6.5, i == 2 ? 12 : 16, 3.5, opacity);
-        }
-        var x = top ? 5 : icons ? 17 : right ? 5 : 27;
-        var y = top ? 13 : 5;
-        var page = Mark(view, x, y, top ? 66 : icons ? 54 : 44, top ? 32 : 40, 1, radius: 3);
-        Design.Use(page, Border.BackgroundProperty, "Ground");
-        Mark(view, x + 5, y + 5, 22, 3, .18);
-        Mark(view, x + 5, y + 10.5, 30, 2.5, .10);
-        Mark(view, x + 5, y + 15.5, 26, 2.5, .10);
+            Width = 76, Height = 50, Clip = new RectangleGeometry(new Rect(0, 0, 76, 50), 7, 7),
+            IsHitTestVisible = false
+        };
+        Design.Use(view, Panel.BackgroundProperty, "Wash");
+        Design.Use(view, LayoutScene.InkProperty, "Ink");
+        Design.Use(view, LayoutScene.PaperProperty, "Ground");
         return Picture(label, view, selected, choose);
+    }
+
+    // These are tiny static illustrations. Draw each in one visual instead of
+    // laying out every line and dot as a separate control on every keystroke.
+    private sealed class LayoutScene(bool top, bool icons, bool right) : Canvas
+    {
+        internal static readonly DependencyProperty InkProperty = DependencyProperty.Register(
+            "Ink", typeof(Brush), typeof(LayoutScene), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+        internal static readonly DependencyProperty PaperProperty = DependencyProperty.Register(
+            "Paper", typeof(Brush), typeof(LayoutScene), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            base.OnRender(dc);
+            var ink = (Brush)GetValue(InkProperty);
+            void Draw(double x, double y, double width, double height, double opacity, double? radius = null, bool paper = false)
+            {
+                var r = radius ?? height / 2;
+                if (opacity < 1) dc.PushOpacity(opacity);
+                dc.DrawRoundedRectangle(paper ? (Brush)GetValue(PaperProperty) : ink, null, new Rect(x, y, width, height), r, r);
+                if (opacity < 1) dc.Pop();
+            }
+            if (top || !right || icons)
+                for (var i = 0; i < 3; i++)
+                    Draw(icons ? 7.5 : 5 + i * 4.5, icons ? 5 + i * 4.5 : top ? 5.5 : 5, 3, 3, .25);
+            for (var i = 0; i < 3; i++)
+            {
+                var opacity = i == 0 ? .55 : .22;
+                if (top) Draw(20 + 17 * i, 5, i == 2 ? 10 : 14, 4, opacity);
+                else if (icons) Draw(6, 21 + i * 9, 6, 6, opacity, radius: 1.5);
+                else Draw(right ? 54 : 6, 11 + i * 6.5, i == 2 ? 12 : 16, 3.5, opacity);
+            }
+            var x = top ? 5 : icons ? 17 : right ? 5 : 27;
+            var y = top ? 13 : 5;
+            Draw(x, y, top ? 66 : icons ? 54 : 44, top ? 32 : 40, 1, radius: 3, paper: true);
+            Draw(x + 5, y + 5, 22, 3, .18);
+            Draw(x + 5, y + 10.5, 30, 2.5, .10);
+            Draw(x + 5, y + 15.5, 26, 2.5, .10);
+        }
     }
 
     private static Button PagePreview(string label, bool card, bool selected, Action choose)
@@ -1653,7 +1703,42 @@ internal sealed partial class WpfSettings : UserControl
         rows.Add(new DockPanel { Tag = Standalone, Children = { logo, new StackPanel { Children = { name, version } } } });
     }
 
-    private void AddFolderSyncSettings()
+    private Grid ScreenshotFolderRow()
+    {
+        var folder = app.ScreenshotDownloadsFolder(Prefs.ScreenshotFolder);
+        var choices = new StackPanel { Orientation = Orientation.Horizontal };
+        choices.Children.Add(Design.ActionPill("Change…", "Change Screenshots folder", () =>
+        {
+            if (app.IsTest) return;
+            var picker = new OpenFolderDialog { Title = "Screenshots folder", InitialDirectory = folder };
+            if (picker.ShowDialog(browser) != true) return;
+            Prefs.ScreenshotFolder = picker.FolderName;
+            Changed();
+            Render();
+        }));
+        if (!string.IsNullOrEmpty(Prefs.ScreenshotFolder))
+            choices.Children.Add(Design.ActionPill("Reset", "Use the Windows Screenshots folder", () =>
+            {
+                Prefs.ScreenshotFolder = "";
+                Changed();
+                Render();
+            }));
+        if (choices.Children.Count > 1) ((Button)choices.Children[1]).Margin = new Thickness(8, 0, 0, 0);
+        var status = Design.Text("", "Muted", 11.5);
+        status.TextWrapping = TextWrapping.Wrap;
+        AutomationProperties.SetAutomationId(status, "ScreenshotFolderStatus");
+        void RefreshStatus()
+        {
+            status.Text = app.ScreenshotWatchError ?? "";
+            status.Visibility = status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+        status.Loaded += (_, _) => { app.ScreenshotWatchStatusChanged += RefreshStatus; RefreshStatus(); };
+        status.Unloaded += (_, _) => app.ScreenshotWatchStatusChanged -= RefreshStatus;
+        RefreshStatus();
+        return BuildRow("Screenshots folder", choices, false, false, folder, null, null, status);
+    }
+
+    private FrameworkElement FolderSyncControl()
     {
         var sync = app.FolderSync;
         var panel = new StackPanel { MaxWidth = 235 };
@@ -1687,16 +1772,12 @@ internal sealed partial class WpfSettings : UserControl
         panel.Loaded += (_, _) => { sync.Changed += RefreshStatus; RefreshStatus(); };
         panel.Unloaded += (_, _) => sync.Changed -= RefreshStatus;
         RefreshStatus();
-        Row("Sync devices through a folder", panel);
+        return panel;
     }
 
     private void AddExplanation(DockPanel heading, StackPanel labels, string title, string more)
     {
-        var explanation = Design.Text(more, "Muted", 11.5);
-        explanation.TextWrapping = TextWrapping.Wrap;
-        explanation.TextTrimming = TextTrimming.None;
-        explanation.Margin = new Thickness(0, 5, 0, 0);
-        AutomationProperties.SetAutomationId(explanation, "SettingExplanation");
+        TextBlock? explanation = null;
         var info = new Button
         {
             Template = Design.FilledPill.Value, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
@@ -1721,6 +1802,15 @@ internal sealed partial class WpfSettings : UserControl
         {
             info.Content = Symbols.Draw(show ? "info.circle.fill" : "info.circle", "Muted", 10.5);
             AutomationProperties.SetItemStatus(info, show ? "Expanded" : "Collapsed");
+            if (explanation == null)
+            {
+                if (!show) return;
+                explanation = Design.Text(more, "Muted", 11.5);
+                explanation.TextWrapping = TextWrapping.Wrap;
+                explanation.TextTrimming = TextTrimming.None;
+                explanation.Margin = new Thickness(0, 5, 0, 0);
+                AutomationProperties.SetAutomationId(explanation, "SettingExplanation");
+            }
             var attached = explanation.Parent == labels;
             var from = attached ? explanation.Opacity : 0;
             explanation.BeginAnimation(OpacityProperty, null);
@@ -1920,7 +2010,7 @@ internal sealed partial class WpfSettings : UserControl
         return true;
     }
 
-    private void DestinationRow(bool perSpace)
+    private FrameworkElement DestinationControl(bool perSpace)
     {
         var path = perSpace ? Prefs.SpaceDownloadFolders?.GetValueOrDefault(browser.ActiveProfileSpace.Id)
             : Prefs.ProfileDownloadFolders?.GetValueOrDefault(browser.CurrentProfile);
@@ -1936,7 +2026,7 @@ internal sealed partial class WpfSettings : UserControl
             return Design.Menu(options);
         });
         if (!string.IsNullOrEmpty(path)) button.ToolTip = path;
-        Row(label, button);
+        return button;
         void Choose(bool reset)
         {
             if (app.Fetches.SetDestination(browser, perSpace, reset)) Render();
@@ -2128,6 +2218,12 @@ internal sealed partial class WpfSettings : UserControl
     {
         Section("", "puzzlepiece.extension");
         BeginSection();
+        if (deferRows) rows.Add(new SettingsPart(Create: StoreCard));
+        else rows.Add(StoreCard());
+    }
+
+    private FrameworkElement StoreCard()
+    {
         var body = new StackPanel { Margin = new Thickness(14) };
         var head = new DockPanel();
         var store = Design.ActionPill("Open the Store", "Open the Store", browser.OpenExtensionStore);
@@ -2169,7 +2265,6 @@ internal sealed partial class WpfSettings : UserControl
         note.TextWrapping = TextWrapping.Wrap;
         AutomationProperties.SetLiveSetting(note, AutomationLiveSetting.Polite);
         body.Children.Add(note);
-        rows.Add(body);
         add.Click += (_, _) => _ = Add();
         field.TextChanged += (_, _) => { note.Text = guidance; Update(); };
         field.PreviewKeyDown += (_, args) =>
@@ -2179,6 +2274,7 @@ internal sealed partial class WpfSettings : UserControl
             if (!args.IsRepeat && add.IsEnabled) _ = Add();
         };
         Update();
+        return body;
 
         void Update()
         {
