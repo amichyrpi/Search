@@ -147,7 +147,11 @@ internal sealed partial class TabPage : IDisposable
                 args.Handled = true;
                 return;
             }
-            if (!Tab.Private && !this.owner.Transient && !IsPeek) app.QueueSessionCookieSave(runtimeProfile, scroll: true);
+            if (!Tab.Private && !IsPeek)
+            {
+                this.owner.DeferSwitcherPreview();
+                if (!this.owner.Transient) app.QueueSessionCookieSave(runtimeProfile, scroll: true);
+            }
             if (app.Prefs.WheelZoom && TryWheelZoom(args.Delta, Keyboard.Modifiers, args.StylusDevice is not null))
                 args.Handled = true;
             else if (app.Prefs.WheelGlides && TryGlide(args)) args.Handled = true;

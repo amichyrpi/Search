@@ -522,6 +522,7 @@ internal static partial class SmokeTest
                 await ExercisePlainNavigation(page, baseUrl, timeout.Token);
                 await ExerciseScrollbars(app, baseUrl, timeout.Token);
                 await ExercisePageInput(probe, baseUrl, timeout.Token);
+                await ExerciseChromeScrollbars(app, timeout.Token);
                 File.WriteAllText(Path.Combine(app.DataPath, "smoke-test.txt"), "PASS loopback navigation, scrollbars and mouse input.");
             }
             finally { timeout.Cancel(); }

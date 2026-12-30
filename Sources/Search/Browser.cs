@@ -227,7 +227,7 @@ internal sealed partial class BrowserWindow : Window
         TextInput += TypeInHomeField;
         PreviewKeyDown += (_, args) =>
         {
-            UpdateHints(Keyboard.Modifiers);
+            ScheduleHints(Keyboard.Modifiers);
             HideHoverCards();
             if (args.Key == Key.Escape && !AddressEditorOpen && (peek ?? ActivePage)?.CancelPageDialog() == true)
             {
@@ -254,7 +254,7 @@ internal sealed partial class BrowserWindow : Window
         };
         PreviewKeyUp += (_, args) =>
         {
-            UpdateHints(Keyboard.Modifiers);
+            ScheduleHints(Keyboard.Modifiers);
             if (KeepFullScreenKeyUp(args.Key)) { args.Handled = true; return; }
             if (args.Key is Key.LeftCtrl or Key.RightCtrl && cyclingRecent &&
                 !Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
@@ -1179,7 +1179,11 @@ internal sealed partial class BrowserWindow : Window
             }
             content = MakeHome(next);
         }
-        else if (Uri.TryCreate(next.Url, UriKind.Absolute, out var address) && address.Scheme is "http" or "https")
+        // A local page already hosted by WebView2 can reuse the same pane as
+        // a web page. New files still go through Markdown and file handling.
+        else if (Uri.TryCreate(next.Url, UriKind.Absolute, out var address) &&
+            (address.Scheme is "http" or "https" ||
+                address.IsFile && web.ContainsKey(next.Id) && !documents.ContainsKey(next.Id)))
         {
             if (!web.TryGetValue(next.Id, out var target))
             {

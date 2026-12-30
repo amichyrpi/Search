@@ -76,6 +76,7 @@ internal static class ChromeScrollbars
         private readonly DispatcherTimer idle;
         private bool Fades => (bool)bar.GetValue(FadeProperty);
         private bool InUse => bar.IsMouseOver || bar.IsMouseCaptureWithin;
+        private long hideAt;
 
         internal RailPresentation(ScrollViewer viewer, ScrollBar bar)
         {
@@ -114,20 +115,34 @@ internal static class ChromeScrollbars
 
         private void ArmIdle()
         {
-            idle.Stop();
-            if (!Fades) return;
-            if (InUse) Reveal();
-            else idle.Start();
+            if (!Fades || InUse)
+            {
+                idle.Stop();
+                if (Fades) Reveal();
+                return;
+            }
+            hideAt = Environment.TickCount64 + Scrollbars.IdleMilliseconds;
+            if (idle.IsEnabled) return;
+            idle.Interval = TimeSpan.FromMilliseconds(Scrollbars.IdleMilliseconds);
+            idle.Start();
         }
 
         private void Idled(object? sender, EventArgs args)
         {
             idle.Stop();
-            if (Fades && !InUse) Hide(animate: Design.MotionAllowed);
+            if (!Fades || InUse) return;
+            var remaining = hideAt - Environment.TickCount64;
+            if (remaining <= 0) Hide(animate: Design.MotionAllowed);
+            else
+            {
+                idle.Interval = TimeSpan.FromMilliseconds(remaining);
+                idle.Start();
+            }
         }
 
         private void Reveal()
         {
+            if (bar.IsHitTestVisible && bar.Opacity == 1) return;
             bar.BeginAnimation(UIElement.OpacityProperty, null);
             bar.Opacity = 1;
             bar.IsHitTestVisible = true;

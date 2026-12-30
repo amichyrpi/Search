@@ -7,29 +7,19 @@ namespace Search.Windows;
 internal sealed class ScrollKept
 {
     private readonly ScrollViewer scroll;
-    private readonly Func<bool> smooth;
+    private readonly ScrollGlide glide;
     private readonly Dictionary<string, double> offsets = [];
     private readonly DispatcherTimer settle;
-    private readonly DispatcherTimer glide;
     private string? section;
     private double? pending;
-    private WheelGlide.Spring? spring;
-    private long timestamp;
 
     internal ScrollKept(ScrollViewer scroll, Func<bool> smooth)
     {
         this.scroll = scroll;
-        this.smooth = smooth;
         settle = new DispatcherTimer(DispatcherPriority.Background, scroll.Dispatcher) { Interval = TimeSpan.FromMilliseconds(500) };
         settle.Tick += (_, _) => Settle();
-        glide = new DispatcherTimer(DispatcherPriority.Input, scroll.Dispatcher) { Interval = TimeSpan.FromSeconds(1.0 / 120) };
-        glide.Tick += (_, _) => Step();
         scroll.Loaded += (_, _) => Restore();
-        scroll.Unloaded += (_, _) =>
-        {
-            settle.Stop();
-            StopGlide();
-        };
+        scroll.Unloaded += (_, _) => settle.Stop();
         scroll.ScrollChanged += (_, args) =>
         {
             if (args.OriginalSource != scroll || !scroll.IsLoaded || section == null) return;
@@ -38,13 +28,14 @@ internal sealed class ScrollKept
         };
         scroll.PreviewMouseDown += (_, _) => Settle();
         scroll.PreviewKeyDown += (_, _) => Settle();
-        scroll.PreviewMouseWheel += Wheel;
+        scroll.PreviewMouseWheel += (_, _) => Settle();
+        glide = new ScrollGlide(scroll, smooth);
     }
 
     internal void Show(string? name)
     {
         if (section == name && name != null) return;
-        StopGlide();
+        glide.Stop();
         section = name;
         Restore();
     }
@@ -72,10 +63,31 @@ internal sealed class ScrollKept
         pending = null;
         settle.Stop();
     }
+}
+
+// Use the same notch motion in the vertical tab column and Settings.
+// Precision input and nested controls keep their native wheel routing.
+internal sealed class ScrollGlide
+{
+    private readonly ScrollViewer scroll;
+    private readonly Func<bool> smooth;
+    private TimeSpan? lastFrame;
+    private WheelGlide.Spring? spring;
+    private long timestamp;
+    private double x, y;
+
+    internal ScrollGlide(ScrollViewer scroll, Func<bool> smooth)
+    {
+        this.scroll = scroll;
+        this.smooth = smooth;
+        scroll.Unloaded += (_, _) => Stop();
+        scroll.PreviewMouseDown += (_, _) => Stop();
+        scroll.PreviewKeyDown += (_, _) => Stop();
+        scroll.PreviewMouseWheel += Wheel;
+    }
 
     private void Wheel(object sender, MouseWheelEventArgs args)
     {
-        Settle();
         if (args.Handled || args.OriginalSource is not DependencyObject source) return;
         // Nested code editors and lists keep their own wheel.
         for (var item = source; item != scroll && item is Visual; item = VisualTreeHelper.GetParent(item))
@@ -86,32 +98,47 @@ internal sealed class ScrollKept
             WheelGlide.Travel(args.Delta, SystemParameters.WheelScrollLines, smooth(), args.StylusDevice != null,
                 (modifiers & ~ModifierKeys.Shift) != ModifierKeys.None, shift, !SystemParameters.ClientAreaAnimation) is not { } delta)
         {
-            StopGlide();
+            Stop();
             return;
         }
         args.Handled = true;
-        (spring ??= new()).Add(delta);
-        glide.Start();
+        if (spring != null) { spring.Add(delta); return; }
+        x = scroll.HorizontalOffset;
+        y = scroll.VerticalOffset;
+        spring = new();
+        spring.Add(delta);
+        CompositionTarget.Rendering += OnFrame;
+        Step();
+    }
+
+    private void OnFrame(object? sender, EventArgs args)
+    {
+        if (args is not RenderingEventArgs tick || lastFrame == tick.RenderingTime) return;
+        lastFrame = tick.RenderingTime;
+        Step();
     }
 
     private void Step()
     {
         if (spring == null || !scroll.IsLoaded || !smooth())
         {
-            StopGlide();
+            Stop();
             return;
         }
         var now = Stopwatch.GetTimestamp();
         var step = spring.Step(timestamp == 0 ? 1.0 / 120 : Stopwatch.GetElapsedTime(timestamp, now).TotalSeconds);
         timestamp = now;
-        if (step.X != 0) scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset + step.X);
-        if (step.Y != 0) scroll.ScrollToVerticalOffset(scroll.VerticalOffset + step.Y);
-        if (step.Settled) StopGlide();
+        // ScrollViewer applies the queued offset during layout. Two steps
+        // before that pass must accumulate instead of losing the first one.
+        if (step.X != 0) scroll.ScrollToHorizontalOffset(x = Math.Clamp(x + step.X, 0, scroll.ScrollableWidth));
+        if (step.Y != 0) scroll.ScrollToVerticalOffset(y = Math.Clamp(y + step.Y, 0, scroll.ScrollableHeight));
+        if (step.Settled) Stop();
     }
 
-    private void StopGlide()
+    internal void Stop()
     {
-        glide.Stop();
+        if (spring != null) CompositionTarget.Rendering -= OnFrame;
+        lastFrame = null;
         spring = null;
         timestamp = 0;
     }

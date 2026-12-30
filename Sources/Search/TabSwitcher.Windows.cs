@@ -84,12 +84,14 @@ internal sealed partial class BrowserWindow
     private readonly HashSet<Card> switcherRecording = [];
     private readonly Dictionary<Guid, SwitcherPicture> switcherPreviews = [];
     // Give quick taps time to release Ctrl without flashing the panel.
-    private readonly DispatcherTimer revealSwitcher = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(90) };
+    private readonly DispatcherTimer revealSwitcher = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(48) };
     private readonly DispatcherTimer pictureSwitcher = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private Grid? switcherSurface;
     private Size switcherSize;
     private Border? switcherSelection;
     private TranslateTransform? switcherOffset;
+    private Button? gridClose;
+    private CardView? highlighted;
     private FrameworkElement? switcherKeepHint;
     private bool switcherPicturesStarted;
     private int pickedCard = -1;
@@ -112,7 +114,7 @@ internal sealed partial class BrowserWindow
             regular = PrivateWindow || active.Private ? null : app.SwitcherParent(CurrentProfile);
         }
         if (regular is { Active: not null } && regular.Active.Private == active.Private)
-            foreach (var tab in regular.browser.SwitcherTabs(tab => regular.web.GetValueOrDefault(tab.Id)?.Core?.IsSuspended == true))
+            foreach (var tab in regular.browser.SwitcherTabs(tab => tab.Suspended))
             {
                 var split = regular.browser.Space.Splits.Find(pair => pair.FirstOrDefault() == tab.Id);
                 var partners = split?.Skip(1).Select(id => regular.browser.Space.Tabs.Find(member =>
@@ -215,6 +217,8 @@ internal sealed partial class BrowserWindow
         switcherSurface = null;
         switcherSelection = null;
         switcherOffset = null;
+        gridClose = null;
+        highlighted = null;
         switcherKeepHint = null;
         switcherPicturesStarted = false;
         cards.Clear();
@@ -237,12 +241,15 @@ internal sealed partial class BrowserWindow
     {
         if (!cyclingRecent) return;
         var chosen = cards.ElementAtOrDefault(pickedCard);
-        var stay = chosen is { } card && card.Owner == this && card.Members.Any(tab => tab == Active);
-        CancelSwitcher(restorePage: stay);
-        if (chosen?.Available != true) return;
+        if (chosen?.Available != true) { CancelSwitcher(); return; }
         var window = chosen.Owner;
+        // Don't bounce keyboard focus through the outgoing WebView when
+        // leaving an editor. Select will focus the destination after layout.
+        if (window == this && !chosen.Members.Contains(Active))
+            DismissOverlay(restorePageFocus: false);
+        else CancelSwitcher(restorePage: window == this);
         if (window != this) app.SwitchTo(window);
-        var tab = chosen.Members.MaxBy(member => member.LastUsed) ?? chosen.Tab;
+        var tab = chosen.Partners.Count == 0 ? chosen.Tab : chosen.Members.MaxBy(member => member.LastUsed) ?? chosen.Tab;
         window.Select(tab);
     }
 
@@ -356,9 +363,13 @@ internal sealed partial class BrowserWindow
     private void HighlightCard(bool animate = true)
     {
         var chosen = cards[pickedCard];
-        foreach (var (card, view) in switcherViews)
+        if (!switcherViews.TryGetValue(chosen, out var current) || ReferenceEquals(highlighted, current)) return;
+        if (highlighted != null) SetSelected(highlighted, false);
+        highlighted = current;
+        SetSelected(current, true);
+
+        void SetSelected(CardView view, bool selected)
         {
-            var selected = card == chosen;
             var opacity = selected ? 1d : 0d;
             if (view.Selection != null && (double)view.Selection.GetAnimationBaseValue(OpacityProperty) != opacity)
             {
@@ -369,28 +380,36 @@ internal sealed partial class BrowserWindow
                     view.Selection.BeginAnimation(OpacityProperty, new DoubleAnimation(from, view.Selection.Opacity,
                         TimeSpan.FromMilliseconds(140)) { FillBehavior = FillBehavior.Stop });
             }
-            // Only the selected card needs a close button. Keep it when
-            // cycling back through the same switcher.
-            if (selected && view.Close == null)
+            // Small windows have independent positions and variable widths.
+            if (selected && chosen.Moon && view.Close == null)
             {
-                view.Close = SwitcherClose(card);
+                view.Close = SwitcherClose(chosen);
                 ((Grid)view.Frame.Child).Children.Add(view.Close);
             }
             if (view.Close != null) view.Close.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
             AutomationProperties.SetItemStatus(view.Pick, selected ? "Selected" : "");
         }
-        if (switcherSelection != null && switcherOffset != null)
+        if (switcherSelection != null && switcherOffset != null && gridClose != null)
         {
-            var gridSelection = !chosen.Moon && switcherViews.ContainsKey(chosen);
             var slide = animate && switcherSelection.Visibility == Visibility.Visible;
-            switcherSelection.Visibility = gridSelection ? Visibility.Visible : Visibility.Collapsed;
-            if (gridSelection)
+            if (gridClose.IsMouseCaptured) gridClose.ReleaseMouseCapture();
+            switcherSelection.Visibility = gridClose.Visibility = chosen.Moon ? Visibility.Hidden : Visibility.Visible;
+            if (!chosen.Moon)
             {
-                var frame = switcherViews[chosen].Frame;
-                Design.Slide(switcherOffset, TranslateTransform.XProperty,
-                    Grid.GetColumn(frame) * (frame.Width + 8), glide: true, animate: slide);
-                Design.Slide(switcherOffset, TranslateTransform.YProperty,
-                    Grid.GetRow(frame) * (frame.Height + 8), glide: true, animate: slide);
+                var frame = current.Frame;
+                var x = Grid.GetColumn(frame) * (frame.Width + 8);
+                var y = Grid.GetRow(frame) * (frame.Height + 8);
+                // Move one hit target without rebuilding the button template
+                // or remeasuring two cards on each keystroke.
+                var offset = (TranslateTransform)gridClose.RenderTransform;
+                offset.X = x;
+                offset.Y = y;
+                gridClose.CommandParameter = chosen;
+                var label = "Close " + chosen.Tab.Label;
+                AutomationProperties.SetName(gridClose, label);
+                gridClose.ToolTip = label;
+                Design.Slide(switcherOffset, TranslateTransform.XProperty, x, glide: true, animate: slide, maxDurationMs: 200);
+                Design.Slide(switcherOffset, TranslateTransform.YProperty, y, glide: true, animate: slide, maxDurationMs: 200);
             }
         }
         if (switcherKeepHint != null) switcherKeepHint.Visibility = chosen.Moon ? Visibility.Visible : Visibility.Hidden;
@@ -474,6 +493,8 @@ internal sealed partial class BrowserWindow
         switcherViews.Clear();
         switcherSelection = null;
         switcherOffset = null;
+        gridClose = null;
+        highlighted = null;
         switcherKeepHint = null;
         if (planet.Length > 0)
         {
@@ -502,6 +523,11 @@ internal sealed partial class BrowserWindow
                 Grid.SetRow(card, n / TabSwitcher.Columns);
                 grid.Children.Add(card);
             }
+            gridClose = SwitcherClose(planet[0]);
+            gridClose.RenderTransform = new TranslateTransform();
+            Grid.SetColumnSpan(gridClose, columns);
+            Grid.SetRowSpan(gridClose, rows);
+            grid.Children.Add(gridClose);
             content.Children.Add(grid);
             if (Prefs.SwitcherKeys)
             {
@@ -655,18 +681,17 @@ internal sealed partial class BrowserWindow
             pickedCard = index;
             AcceptSwitcher();
         };
-        var group = new Grid();
+        FrameworkElement content = pick;
         Border? selection = null;
         if (moon)
         {
             selection = new Border { CornerRadius = new CornerRadius(6), IsHitTestVisible = false, Opacity = 0 };
             StyleSwitcherSelection(selection);
-            group.Children.Add(selection);
+            content = new Grid { Children = { selection, pick } };
         }
-        group.Children.Add(pick);
         var frame = new Border
         {
-            Child = group, Width = width, Height = height, HorizontalAlignment = HorizontalAlignment.Left,
+            Child = content, Width = width, Height = height, HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top, ClipToBounds = true
         };
         AutomationProperties.SetAutomationId(frame, moon ? "TabSwitcherMoonCard" : "TabSwitcherCard");
@@ -681,8 +706,10 @@ internal sealed partial class BrowserWindow
         var moon = card.Moon;
         var inset = moon ? 6 : 8;
         var closeSize = moon ? 14 : 16;
-        var close = Design.Button(Design.Icon("\uE711", "Ink", closeSize / 2.0), "Close " + card.Tab.Label,
-            () => RemoveCard(card), "Ground");
+        Button close = null!;
+        close = Design.Button(Design.Icon("\uE711", "Ink", closeSize / 2.0), "Close " + card.Tab.Label,
+            () => { if (close.IsVisible && close.CommandParameter is Card target) RemoveCard(target); }, "Ground");
+        close.CommandParameter = card;
         Design.Use(close, Control.BorderBrushProperty, "Hairline");
         close.Focusable = close.IsTabStop = false;
         close.Padding = new Thickness(0);
@@ -742,6 +769,14 @@ internal sealed partial class BrowserWindow
 
     private readonly DispatcherTimer previewWarmup = new(DispatcherPriority.ApplicationIdle);
     private readonly HashSet<TabPage> warmingPreviews = [];
+    private long previewAfter;
+
+    internal void DeferSwitcherPreview()
+    {
+        // Starting CapturePreview while a long page is moving competes with
+        // Chromium for the current frame. No timer churn on a wheel burst.
+        if (previewWarmup.IsEnabled) previewAfter = Environment.TickCount64 + 350;
+    }
 
     private void ScheduleSwitcherPreview()
     {
@@ -756,7 +791,15 @@ internal sealed partial class BrowserWindow
     private async Task WarmSwitcherPreview()
     {
         if (closed || !IsVisible || PrivateWindow) return;
+        var remaining = previewAfter - Environment.TickCount64;
+        if (remaining > 0)
+        {
+            previewWarmup.Interval = TimeSpan.FromMilliseconds(remaining);
+            previewWarmup.Start();
+            return;
+        }
         var space = browser.Space;
+        if (space.Tabs.Count > 1) PrepareSwitcher();
         var panes = space.Panes;
         // A faster pane can still be showing the initial frame while its
         // neighbour starts. Warm the split together after both have painted.

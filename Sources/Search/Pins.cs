@@ -582,7 +582,9 @@ internal sealed partial class BrowserWindow
 
     private bool PinLooksAsleep(Tab tab)
     {
-        var asleep = tab.PutDown || tab.Waiting || web.GetValueOrDefault(tab.Id)?.Core?.IsSuspended == true;
+        // Sleep.Windows records successful suspension and resume on the tab.
+        // Avoid a synchronous WebView query per row as the viewport changes.
+        var asleep = tab.PutDown || tab.Waiting || tab.Suspended;
         return PinIconHome.LooksAsleep(asleep, tab.IsPin, tab.Waiting, Prefs.DimWaitingPins);
     }
 

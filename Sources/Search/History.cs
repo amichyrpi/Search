@@ -349,7 +349,7 @@ public static partial class History
             }
             if (best.Count < limit && query.Length is >= 4 and <= 80)
             {
-                // A spelling correction can lose a letter, but PossibleStart
+                // A spelling correction can lose a letter, but NearlyLowercase
                 // still requires every word's initial, even when transposed.
                 uint initials = 0;
                 foreach (var word in words)

@@ -335,8 +335,15 @@ internal sealed class WebScrollbars
                 reveal(entry);
                 // Overflow can grow without resizing the container. Sample it
                 // periodically. A parent scroll can also reposition a nested track.
-                if (entry.measured !== undefined &&
-                    (!entry.linked || active.size > 1 || performance.now() - entry.measured >= 200)) layout();
+                if (entry.measured === undefined) return;
+                if (!entry.linked || performance.now() - entry.measured >= 200) { layout(); return; }
+                // The compositor moves the thumbs. Moving a nested list
+                // doesn't move its parent or any neighbouring lists.
+                if (active.size > 1) {
+                    for (const other of active.values()) {
+                        if (other !== entry && entry.target.contains(other.target)) { layout(); break; }
+                    }
+                }
             }
 
             document.addEventListener('scroll', scrolled, {...listen, capture: true, passive: true});

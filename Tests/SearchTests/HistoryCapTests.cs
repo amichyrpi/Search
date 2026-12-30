@@ -62,6 +62,12 @@ public sealed class HistoryCapTests
     [InlineData("search", "search engine")]
     [InlineData("caf\u00e9", "caf\u00e9 cr\u00e8me")]
     [InlineData("orderr", "ord\u00e9r and order")]
+    [InlineData("isuses", "miscellaneous: issues")]
+    [InlineData("odcumnet", "text in document")]
+    [InlineData("xample", "an example")]
+    [InlineData("githbu", "abcggithub gjthub github")]
+    [InlineData("ab-cd", "ab.cd abcdef")]
+    [InlineData("acheivemnet", "archives: achievement")]
     public void HistoryMatchPreservesExactAndApproximateScores(string query, string text)
     {
         var words = query.Split(' ');

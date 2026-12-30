@@ -269,7 +269,7 @@ internal sealed partial class BrowserWindow
         };
         UpdateAddressPrompt();
         // A restored draft was assigned before TextChanged was attached.
-        if (switchMode || initial.Length == 0 || newTab || editing != null || initial != FieldAddress())
+        if (switchMode || newTab || initial.Length != 0 && (editing != null || initial != FieldAddress()))
             _ = LoadOffers(initial);
         _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
         {

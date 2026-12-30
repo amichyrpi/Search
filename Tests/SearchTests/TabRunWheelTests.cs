@@ -8,14 +8,14 @@ internal static partial class SmokeTest
     private static async Task ExerciseTabWheel(App app, CancellationToken token)
     {
         var prefs = app.Prefs;
-        var before = (prefs.Layout, prefs.UsesSpaces, prefs.WrapSpaces, prefs.Sidebar);
+        var before = (prefs.Layout, prefs.UsesSpaces, prefs.WrapSpaces, prefs.Sidebar, prefs.WheelGlides, prefs.InstantMotion);
         prefs.UsesSpaces = true;
         prefs.WrapSpaces = false;
         prefs.Sidebar = SidebarState.Full;
         prefs.Layout = TabLayout.Sidebar;
         var first = new Workspace { Tabs = [new Tab()] };
         var second = new Workspace { Name = "Next", Tabs = [new Tab()] };
-        var full = new Workspace { Name = "Long", Tabs = Enumerable.Range(1, 25)
+        var full = new Workspace { Name = "Long", Tabs = Enumerable.Range(1, 50)
             .Select(i => new Tab { Name = "Long row " + i }).ToList() };
         var window = app.OpenWindow(new WindowSession { Width = 850, SpaceId = first.Id, Spaces = [first, second, full] });
         try
@@ -67,11 +67,30 @@ internal static partial class SmokeTest
             SideButton(MouseButton.XButton1);
             await Idle(window, token);
             Check(window.Active == full.Active, "The back button wraps at the beginning.");
+            prefs.Layout = TabLayout.Sidebar;
+            prefs.WheelGlides = true;
+            prefs.InstantMotion = false;
+            window.RefreshPreferences();
+            await Idle(window, token);
+            var column = List();
+            column.ScrollToTop();
+            await Idle(window, token);
+            if (SystemParameters.ClientAreaAnimation && SystemParameters.WheelScrollLines is > 0 and <= 100 &&
+                Keyboard.Modifiers == ModifierKeys.None)
+            {
+                var vertical = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                    { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+                column.RaiseEvent(vertical);
+                var goal = Math.Min(column.ScrollableHeight, WheelGlide.Line * SystemParameters.WheelScrollLines);
+                for (var i = 0; i < 50 && column.VerticalOffset < goal - 1; i++) await Task.Delay(20, token);
+                Check(vertical.Handled && goal > 0 && Math.Abs(column.VerticalOffset - goal) <= 1 && window.Active == full.Active,
+                    "The column glides by one notch without changing spaces or losing distance during layout.");
+            }
         }
         finally
         {
             window.Close();
-            (prefs.Layout, prefs.UsesSpaces, prefs.WrapSpaces, prefs.Sidebar) = before;
+            (prefs.Layout, prefs.UsesSpaces, prefs.WrapSpaces, prefs.Sidebar, prefs.WheelGlides, prefs.InstantMotion) = before;
         }
     }
 }

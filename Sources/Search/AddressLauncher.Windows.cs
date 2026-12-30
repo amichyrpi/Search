@@ -562,8 +562,6 @@ internal sealed partial class BrowserWindow
         addressSurface = field;
         AutomationProperties.SetAutomationId(field, "FloatingAddressField");
         PanelGround(field);
-        PanelGround(suggestions);
-        suggestions.Margin = new Thickness(0, Omnibox.SuggestionGap, 0, 0);
         var layers = new Grid();
         if (!switchMode && !SystemParameters.HighContrast && CurrentTheme == HomeTheme.Off)
             layers.Children.Add(AddressMotion.FieldGlow(Prefs));
@@ -571,7 +569,24 @@ internal sealed partial class BrowserWindow
         AddressMotion.HoverField(field, shadow: shadow);
         layers.Children.Add(field);
         stack.Children.Add(layers);
-        stack.Children.Add(AddressMotion.WithShadow(suggestions, 20, .07, 6));
+        // A blank home tab has no offers. Avoid attaching the ListBox,
+        // glass and shadow bindings on every visit through Ctrl+Tab.
+        if (!switchMode && !launching && input.Text.Length == 0)
+            input.TextChanged += FirstEdit;
+        else AttachSuggestions();
+
+        void FirstEdit(object sender, TextChangedEventArgs args)
+        {
+            input.TextChanged -= FirstEdit;
+            if (address == input) AttachSuggestions();
+        }
+
+        void AttachSuggestions()
+        {
+            PanelGround(suggestions);
+            suggestions.Margin = new Thickness(0, Omnibox.SuggestionGap, 0, 0);
+            stack.Children.Insert(1, AddressMotion.WithShadow(suggestions, 20, .07, 6));
+        }
         stack.HorizontalAlignment = HorizontalAlignment.Center;
         stack.VerticalAlignment = VerticalAlignment.Top;
         // A transparent fill still intercepts input over the page and browser chrome.

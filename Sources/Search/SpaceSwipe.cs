@@ -31,7 +31,11 @@ internal sealed partial class BrowserWindow
             if (args.ChangedButton is not (MouseButton.XButton1 or MouseButton.XButton2)) return;
             args.Handled = MoveBySpace(args.ChangedButton == MouseButton.XButton1 ? -1 : 1);
         };
-        if (!horizontal) return;
+        if (!horizontal)
+        {
+            _ = new ScrollGlide(scroller, () => Prefs.WheelGlides && !Prefs.InstantMotion && activeTabDrag == null);
+            return;
+        }
         scroller.PreviewMouseWheel += (_, args) =>
         {
             if (Keyboard.Modifiers != ModifierKeys.None) return;

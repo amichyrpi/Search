@@ -253,7 +253,7 @@ internal sealed partial class BrowserWindow
 
     // Glass owns the frame even with “Show behind the tabs” enabled.
     // Match HomeCoversChrome so that setting doesn't force a column rebuild.
-    private bool HomeChangesColumn => !GlassActive && Prefs.HomeThemeBehindSidebar ||
+    private bool HomeChangesColumn => !GlassActive && Prefs.HomeThemeBehindSidebar && CurrentTheme != HomeTheme.Off ||
         Prefs.BookmarksBarForTab(false, false) != Prefs.BookmarksBarForTab(false, true);
 
     private bool CanInsertColumnRow(Tab previous, bool blank)
@@ -1837,15 +1837,11 @@ internal sealed partial class BrowserWindow
 
     private Button MakeSidebarCross(string glyph, string title, Action close)
     {
-        var size = ArcColumn ? 18 : 15;
-        var face = new Border
-        {
-            Width = size, Height = size, CornerRadius = new CornerRadius(ArcColumn ? 5 : 9),
-            Child = Symbols.Draw(glyph, "Muted", ArcColumn ? 9 : 8),
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-        };
-        Design.Use(face, Border.BackgroundProperty, "Wash");
-        var button = Design.Button(face, title, close);
+        // Keep the full-size hit target in layout and automation. Scrolling
+        // through a long column needn't create a glyph for every hidden X.
+        var arc = ArcColumn;
+        var button = Design.Button("", title, close);
+        button.Content = null;
         button.Template = OpenedIconButton.Value;
         button.DataContext = tileControl;
         button.Width = 30;
@@ -1854,9 +1850,25 @@ internal sealed partial class BrowserWindow
         button.Visibility = Visibility.Hidden;
         button.Opacity = 0;
         button.IsHitTestVisible = button.IsTabStop = false;
-        button.MouseEnter += (_, _) => Design.Use(face, Border.BackgroundProperty, "PinHover");
-        button.MouseLeave += (_, _) => Design.Use(face, Border.BackgroundProperty, "Wash");
+        button.IsVisibleChanged += FirstShow;
         return button;
+
+        void FirstShow(object sender, DependencyPropertyChangedEventArgs args)
+        {
+            if (!button.IsVisible) return;
+            button.IsVisibleChanged -= FirstShow;
+            var size = arc ? 18 : 15;
+            var face = new Border
+            {
+                Width = size, Height = size, CornerRadius = new CornerRadius(arc ? 5 : 9),
+                Child = Symbols.Draw(glyph, "Muted", arc ? 9 : 8),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            };
+            Design.Use(face, Border.BackgroundProperty, "Wash");
+            button.Content = face;
+            button.MouseEnter += (_, _) => Design.Use(face, Border.BackgroundProperty, "PinHover");
+            button.MouseLeave += (_, _) => Design.Use(face, Border.BackgroundProperty, "Wash");
+        }
     }
 
     private void ConfigureSidebarRowEnd(Button button, Button? cross, Button? peekBadge,

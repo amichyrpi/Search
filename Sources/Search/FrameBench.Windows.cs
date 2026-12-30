@@ -1,11 +1,15 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Windows.Threading;
+using Microsoft.Web.WebView2.Core;
 
 namespace Search.Windows;
 
 // --smoke-test --data-dir <scratch> with SEARCH_PERF=1. The dedicated process
 // uses its own test profile, a fixed page and a real, off-screen browser window.
+// SEARCH_PERF_INPUT=1 adds held Ctrl+Tab, glide and native wheel measurements.
+// Combine with SEARCH_PERF_PAGES=1 for quick switches and glide on ten live tabs.
+// Wheel timings measure scroll events in the document, not display scanout.
 internal static class FrameBench
 {
     private static readonly Dictionary<string, double> Marks = [];
@@ -51,7 +55,8 @@ internal static class FrameBench
     {
         if (!app.IsTest || !Clock.IsRunning) return false;
         Mark("runtime");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var measureInput = Environment.GetEnvironmentVariable("SEARCH_PERF_INPUT") == "1";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(measureInput ? 75 : 45));
         var token = timeout.Token;
         var prefs = app.Prefs;
         prefs.Welcomed = true;
@@ -138,6 +143,12 @@ internal static class FrameBench
                 report["scrollframes"] = await MeasurePageScroll(page, token);
                 Mark("scrolled");
                 report["tabs"] = await MeasureTabs(window, space, tabs[0], page.Tab, token);
+                if (measureInput)
+                {
+                    report["held"] = await MeasureHeldSwitcher(window, token);
+                    report["wheel"] = await MeasureWheel(page, prefs, token);
+                    report["nativeWheel"] = await MeasureWheel(page, prefs, token, native: true);
+                }
                 await window.VerifyLongColumn(token);
                 window.ShowSettingsCategory("General");
                 await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle, token);
@@ -278,7 +289,9 @@ internal static class FrameBench
             if (window.Active != loaded || space.Tabs.Contains(closing))
                 throw new InvalidOperationException("Closing a background tab changed the selection or kept its row.");
         }
-        return new { closeMedianMs = Median(closes), switchMedianMs = Median(switches), ctrlTabMedianMs = Median(quick), revealMs = Math.Round(reveal, 1),
+        return new { closeMedianMs = Median(closes), switchMedianMs = Median(switches), ctrlTabMedianMs = Median(quick),
+            ctrlTabToHomeMs = Median(quick.Where((_, i) => i % 2 == 0).ToList()),
+            ctrlTabToPageMs = Median(quick.Where((_, i) => i % 2 != 0).ToList()), revealMs = Math.Round(reveal, 1),
             stepMedianMs = Median(steps), newTabMedianMs = Median(opens), newTabFromPageMedianMs = Median(opensFromPage) };
 
         async Task<double> Measure(Action action)
@@ -290,6 +303,74 @@ internal static class FrameBench
         }
 
         static double Median(List<double> values) => Math.Round(values.Order().ElementAt(values.Count / 2), 1);
+    }
+
+    private static async Task<object> MeasureHeldSwitcher(BrowserWindow window, CancellationToken token)
+    {
+        var times = new List<double>();
+        for (var i = 0; i < 7; i++)
+        {
+            await Task.Delay(100, token);
+            var start = Stopwatch.GetTimestamp();
+            window.RunShortcut(Key.Tab, ModifierKeys.Control);
+            while (!window.SwitcherShown) await Task.Delay(5, token);
+            await window.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded, token);
+            times.Add(Math.Round(Stopwatch.GetElapsedTime(start).TotalMilliseconds, 1));
+            window.RunShortcut(Key.Escape, ModifierKeys.None);
+        }
+        return new { medianMs = times.Order().ElementAt(times.Count / 2), samples = times };
+    }
+
+    // Exercise the real pixel-wheel dispatch path with a renderer that has
+    // cancellable wheel work. The separate rAF probe only exercises scrollBy.
+    internal static async Task<object> MeasureWheel(TabPage page, Preferences prefs, CancellationToken token, bool native = false)
+    {
+        var saved = prefs.WheelGlides;
+        prefs.WheelGlides = !native;
+        var bursts = new List<object>();
+        try
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                if (await page.Execute("""
+                    window.wheelAbort?.abort();
+                    window.wheelAbort = new AbortController();
+                    window.wheelPositions = [];
+                    addEventListener('wheel', () => {
+                      const end = performance.now() + 4;
+                      while (performance.now() < end) {}
+                    }, { passive: false, signal: wheelAbort.signal });
+                    addEventListener('scroll', () => wheelPositions.push([Date.now(), scrollY]),
+                      { passive: true, signal: wheelAbort.signal });
+                    scrollY
+                    """).WaitAsync(token) is not { } initial)
+                    throw new InvalidOperationException("The wheel input fixture failed.");
+                var start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                for (var n = 0; n < 8; n++)
+                {
+                    if (native) page.SendProbeWheel();
+                    else if (!page.StartWheelGlide(-120, 3, new Point(100, 100), ModifierKeys.None, false, false))
+                        throw new InvalidOperationException("The wheel input was rejected.");
+                    await Task.Delay(45, token);
+                }
+                var released = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                await Task.Delay(600, token);
+                var json = await page.Execute("wheelAbort.abort(); wheelPositions").WaitAsync(token);
+                var positions = JsonSerializer.Deserialize<double[][]>(json ?? "null") ?? [];
+                var travel = positions.Length == 0 ? 0 : positions[^1][1] - JsonSerializer.Deserialize<double>(initial);
+                // Native travel honours this machine's Windows wheel settings.
+                if (positions.Length < 2 || travel <= 0 || !native && Math.Abs(travel - 8 * 3 * WheelGlide.Line) > 1)
+                    throw new InvalidOperationException($"Unexpected wheel travel: {travel}.");
+                // Exclude the spring's subpixel tail from active-frame gaps.
+                var moving = positions.TakeWhile(p => p[0] <= released).ToArray();
+                if (moving.Length < 2) throw new InvalidOperationException("The wheel stalled.");
+                var gaps = moving.Zip(moving.Skip(1), (a, b) => b[0] - a[0]).Order().ToArray();
+                bursts.Add(new { firstMs = positions[0][0] - start, moves = moving.Length, travel,
+                    p95Ms = gaps[(int)((gaps.Length - 1) * .95)], worstMs = gaps[^1] });
+            }
+        }
+        finally { prefs.WheelGlides = saved; }
+        return bursts;
     }
 
     private static async Task<object> MeasurePageScroll(TabPage page, CancellationToken token)
@@ -369,6 +450,19 @@ internal sealed partial class WpfSettings
     }
 }
 
+internal sealed partial class TabPage
+{
+    internal void SendProbeWheel()
+    {
+        // Feed WebView2 directly, without moving the user's mouse or
+        // delivering input to whichever program is in the foreground.
+        if (WebViewBase?.GetValue(control) is not { } basis ||
+            WebViewController?.GetValue(basis) is not CoreWebView2CompositionController controller)
+            throw new InvalidOperationException("The wheel probe requires a live composition controller.");
+        controller.SendMouseInput(CoreWebView2MouseEventKind.Wheel, 0, unchecked((uint)-120), new(100, 100));
+    }
+}
+
 internal sealed partial class BrowserWindow
 {
     // SEARCH_PERF_PAGES=1 measures live renderer costs as well as native UI.
@@ -443,11 +537,30 @@ internal sealed partial class BrowserWindow
             navigations.Add(Elapsed(start));
             await Task.Delay(140, token);
         }
+        object? input = null;
+        if (Environment.GetEnvironmentVariable("SEARCH_PERF_INPUT") == "1")
+        {
+            var taps = new List<double>();
+            for (var n = 0; n < 16; n++)
+            {
+                var before = Active;
+                var start = Stopwatch.GetTimestamp();
+                RunShortcut(Key.Tab, ModifierKeys.Control);
+                AcceptSwitcher();
+                await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Loaded, token);
+                if (Active == before || ActivePage == null) throw new InvalidOperationException("Ctrl+Tab lost the live page.");
+                taps.Add(Elapsed(start));
+                await Task.Delay(65, token);
+            }
+            var live = ActivePage!;
+            await live.Execute("document.body.style.minHeight = '18000px'").WaitAsync(token);
+            input = new { taps, wheel = await FrameBench.MeasureWheel(live, Prefs, token) };
+        }
         Select(home, focus: false);
         foreach (var page in tabs) CloseTab(page.Tab, single: true, remember: false);
         tabs.Clear();
         var closed = await Snapshot();
-        return new { loads, titles, switches, returns, navigations, dispatch, loaded, switched, idle, closed };
+        return new { loads, titles, switches, returns, navigations, dispatch, loaded, switched, idle, closed, input };
 
         async Task VisitAll(List<double> timings)
         {

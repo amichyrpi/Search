@@ -382,12 +382,17 @@ internal static class Design
     // Keep an interrupted slide continuous even during rapid keyboard repeats.
     // The base value is always the destination, even if an animation is interrupted.
     internal static void Slide(TranslateTransform offset, DependencyProperty axis, double destination,
-        bool glide = false, bool animate = true)
+        bool glide = false, bool animate = true, int? maxDurationMs = null)
     {
         var from = (double)offset.GetValue(axis);
         offset.BeginAnimation(axis, null);
         offset.SetValue(axis, destination);
-        if (animate) offset.BeginAnimation(axis, Settle(from, destination, glide));
+        if (animate && Settle(from, destination, glide) is { } motion)
+        {
+            if (maxDurationMs is int limit && motion.Duration.TimeSpan.TotalMilliseconds > limit)
+                motion.Duration = TimeSpan.FromMilliseconds(limit);
+            offset.BeginAnimation(axis, motion);
+        }
     }
 
     internal static bool MotionAllowed => SystemParameters.ClientAreaAnimation &&

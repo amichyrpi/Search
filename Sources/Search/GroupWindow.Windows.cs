@@ -22,6 +22,7 @@ internal sealed partial class BrowserWindow
         private readonly double gap, rowHeight;
         private readonly Func<Row, FrameworkElement> build;
         private readonly Dictionary<int, FrameworkElement> shown = [];
+        private readonly HashSet<int> retained = [];
         private int active;
         private double activeTop;
         private readonly bool groupRun;
@@ -219,9 +220,12 @@ internal sealed partial class BrowserWindow
 
         private void Realize(IReadOnlyList<GroupWindow.Slot> slots)
         {
-            var keep = slots.Select(slot => slot.Index).ToHashSet();
-            foreach (var index in shown.Keys.Where(index => !keep.Contains(index)).ToArray())
-                Remove(index);
+            // Dictionary.Remove preserves the enumerator on .NET 8. Drop
+            // departed rows before adding any new ones, without a snapshot.
+            retained.Clear();
+            foreach (var slot in slots) retained.Add(slot.Index);
+            foreach (var index in shown.Keys)
+                if (!retained.Contains(index)) Remove(index);
             var position = 0;
             foreach (var slot in slots)
             {

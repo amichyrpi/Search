@@ -42,25 +42,47 @@ public static class Fuzzy
         foreach (var word in words)
         {
             if (text.Contains(word, StringComparison.Ordinal)) continue;
-            if (word.Length < 4 || !PossibleStart(word, text) ||
-                !Search<char>(word, text, InWord, abbreviate: false)) return null;
+            if (word.Length < 4 || !NearlyLowercase(word, text)) return null;
             rank = 0;
         }
         return rank;
     }
 
-    // Search accepts an exact initial or a transposition of the first
-    // pair. Skip the word scan when neither can occur at a boundary.
-    private static bool PossibleStart(string word, ReadOnlySpan<char> text)
+    // Visit only words with a matching initial or a transposed first pair.
+    // The address index can contain thousands of very similar URLs. Reuse
+    // the boundary we found instead of tokenizing each URL a second time.
+    private static bool NearlyLowercase(ReadOnlySpan<char> typed, ReadOnlySpan<char> text)
     {
+        var allowed = typed.Length < 8 ? 1 : 2;
+        if (!InWord(typed[0]) || text.Length < typed.Length - allowed) return false;
+        Span<int> storage = allowed == 2 && typed.Length <= 93 ? stackalloc int[(typed.Length + 3) * 3] : default;
         for (var start = 0; start < text.Length;)
         {
-            var offset = text[start..].IndexOf(word[0]);
+            var offset = text[start..].IndexOf(typed[0]);
             if (offset < 0) break;
             var hit = start + offset;
-            if (hit == 0 || !InWord(text[hit - 1]) ||
-                text[hit - 1] == word[1] && (hit == 1 || !InWord(text[hit - 2]))) return true;
             start = hit + 1;
+            var first = hit;
+            if (hit > 0 && InWord(text[hit - 1]))
+            {
+                if (text[hit - 1] != typed[1] || hit > 1 && InWord(text[hit - 2])) continue;
+                first--;
+            }
+            var rest = text[first..];
+            if (rest.Length < typed.Length - allowed) break;
+            var end = 1;
+            while (end < rest.Length && end < typed.Length + allowed && InWord(rest[end])) end++;
+            if (end < typed.Length - allowed) continue;
+            var candidate = rest[..end];
+            if (allowed == 1)
+            {
+                if (OneEditFromPrefix(typed, candidate)) return true;
+            }
+            else
+            {
+                if (storage.IsEmpty) storage = new int[checked((typed.Length + 3) * 3)];
+                if (WithinDistance(typed, candidate, allowed, storage)) return true;
+            }
         }
         return false;
     }

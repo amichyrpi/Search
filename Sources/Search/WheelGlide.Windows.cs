@@ -11,7 +11,7 @@ internal sealed partial class TabPage
     private Point wheelLocation;
     private long wheelTimestamp;
     private TimeSpan? lastWheelFrame;
-    private bool wheelSending;
+    private int wheelInFlight;
     private bool wheelFrameDue;
     private bool wheelShift;
 
@@ -23,17 +23,19 @@ internal sealed partial class TabPage
     {
         var shift = (modifiers & ModifierKeys.Shift) != 0;
         var modified = (modifiers & ~ModifierKeys.Shift) != ModifierKeys.None;
-        if (Core is not { IsSuspended: false } || !visible ||
-            WheelGlide.Travel(delta, lines, app.Prefs.WheelGlides, precise, modified, shift, reduceMotion) is not { } travel)
+        if (!visible || WheelGlide.Travel(delta, lines, app.Prefs.WheelGlides, precise, modified, shift, reduceMotion) is not { } travel ||
+            Core is not { IsSuspended: false })
             return false;
 
-        wheelLocation = new(point.X / control.ZoomFactor, point.Y / control.ZoomFactor);
+        var zoom = control.ZoomFactor;
+        wheelLocation = new(point.X / zoom, point.Y / zoom);
         wheelShift = shift;
         (wheelMotion ??= new()).Add(travel);
         if (!wheelRendering)
         {
             wheelRendering = true;
             CompositionTarget.Rendering += SendWheelFrame;
+            RequestWheelStep();
         }
         return true;
     }
@@ -55,17 +57,22 @@ internal sealed partial class TabPage
     {
         if (args is not RenderingEventArgs tick || lastWheelFrame == tick.RenderingTime) return;
         lastWheelFrame = tick.RenderingTime;
-        // A busy renderer may still be handling the previous wheel event.
-        // Remember one missed frame so we can send the next step as soon
-        // as it replies. Never build a backlog of stale input.
-        if (wheelSending) wheelFrameDue = true;
+        RequestWheelStep();
+    }
+
+    private void RequestWheelStep()
+    {
+        // The compositor tick and a WebView acknowledgement can arrive together.
+        // Keep at most one event behind the one being handled, even on a busy page.
+        if (wheelTimestamp != 0 && Stopwatch.GetElapsedTime(wheelTimestamp).TotalMilliseconds < 3) return;
+        if (wheelInFlight >= 2) wheelFrameDue = true;
         else DispatchWheelStep();
     }
 
     private async void DispatchWheelStep()
     {
         wheelFrameDue = false;
-        if (wheelMotion is not { } motion || Core is not { IsSuspended: false } core || !visible || !app.Prefs.WheelGlides)
+        if (wheelMotion is not { } motion || Core is not { } core || !visible || !app.Prefs.WheelGlides)
         {
             StopWheelGlide();
             return;
@@ -87,14 +94,18 @@ internal sealed partial class TabPage
         });
         try
         {
-            wheelSending = true;
+            wheelInFlight++;
             await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", request);
         }
         catch (Exception error) when (error is COMException or InvalidOperationException or OperationCanceledException)
         {
             if (motion == wheelMotion) StopWheelGlide();
         }
-        finally { wheelSending = false; }
-        if (wheelFrameDue && wheelRendering) DispatchWheelStep();
+        finally { wheelInFlight--; }
+        // A late acknowledgement can miss the WPF frame. Recompute the spring
+        // from elapsed time, never replay a backlog of old deltas.
+        if (wheelRendering && (wheelFrameDue ||
+            motion == wheelMotion && Stopwatch.GetElapsedTime(wheelTimestamp).TotalMilliseconds >= 7))
+            RequestWheelStep();
     }
 }

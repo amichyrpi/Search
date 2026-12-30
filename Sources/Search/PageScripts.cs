@@ -105,16 +105,30 @@ internal static class PageScripts
           lastPercent = percent;
           send({ channel: config.channel, kind: 'readingProgress', value: String(percent) });
         }
-        function scheduleReading() {
-          if (readingTimer !== null || config.peekWindow) return;
-          readingTimer = setTimeout(measureReading, Math.max(0, 100 - (performance.now() - lastRead)));
-        }
+        // A feed can change its layout between scroll events. A timer that
+        // reads scrollHeight directly makes Chromium run that layout early.
+        // Reobserve the root to sample even when only the offset changed.
         let readingSize;
+        function scheduleReading() {
+          if (readingTimer !== null || config.peekWindow || !readingSize) return;
+          readingTimer = setTimeout(() => {
+            readingTimer = null;
+            const root = document.documentElement;
+            if (!root || config.peekWindow) return;
+            readingSize.unobserve(root);
+            readingSize.observe(root);
+          }, Math.max(0, 100 - (performance.now() - lastRead)));
+        }
+        function readingLayout() {
+          if (performance.now() - lastRead < 95) { scheduleReading(); return; }
+          clearTimeout(readingTimer);
+          measureReading();
+        }
         function setReading(enabled) {
           // A preview or side panel has no switcher card. A preview can later
           // become a regular tab without reloading its document.
           if (!config.peekWindow && !readingSize) {
-            readingSize = new ResizeObserver(scheduleReading);
+            readingSize = new ResizeObserver(readingLayout);
             if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchReadingSize, { once: true });
             else watchReadingSize();
             addEventListener('resize', scheduleReading);

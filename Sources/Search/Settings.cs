@@ -212,7 +212,9 @@ internal sealed partial class WpfSettings : UserControl
         position = new ScrollKept(scroll, () => Prefs.WheelGlides && !Prefs.InstantMotion);
         scroll.ScrollChanged += (_, args) =>
         {
-            if (args.OriginalSource == scroll) QueueVisibleGroups();
+            if (args.OriginalSource == scroll)
+                QueueVisibleGroups(offsetOnly: args.ExtentHeightChange == 0 && args.ExtentWidthChange == 0 &&
+                    args.ViewportHeightChange == 0 && args.ViewportWidthChange == 0);
         };
         main.Children.Add(scroll);
         Content = frame;
@@ -453,6 +455,7 @@ internal sealed partial class WpfSettings : UserControl
         loadMatches?.Abort();
         loadMatches = null;
         pendingGroups.Clear();
+        checkedOffset = double.NaN;
         contentRows.Children.Clear();
         if (searching)
         {

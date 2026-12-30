@@ -206,6 +206,8 @@ internal sealed partial class WpfSettings
     }
 
     private DispatcherOperation? loadMatches;
+    private double checkedOffset = double.NaN;
+    private const double Overscan = 160;
     private bool deferRows;
     private Border ReserveResult(double height, Func<FrameworkElement> create)
     {
@@ -214,9 +216,12 @@ internal sealed partial class WpfSettings
         return slot;
     }
 
-    private void QueueVisibleGroups()
+    private void QueueVisibleGroups(bool offsetOnly = false)
     {
         if (loadMatches != null || pendingGroups.Count == 0) return;
+        // The last pass already filled both sides of the viewport. Keep at
+        // least half of that buffer before scanning all pending rows again.
+        if (offsetOnly && Math.Abs(scroll.VerticalOffset - checkedOffset) < Overscan / 2) return;
         loadMatches = Dispatcher.BeginInvoke(DispatcherPriority.Background, LoadVisibleGroups);
     }
 
@@ -224,15 +229,16 @@ internal sealed partial class WpfSettings
     {
         loadMatches = null;
         if (!IsLoaded || renderedQuery != search.Text.Trim()) return;
-        var top = scroll.VerticalOffset;
-        var bottom = top + Math.Max(480, scroll.ViewportHeight) + 160;
+        var top = checkedOffset = scroll.VerticalOffset;
+        var bottom = top + Math.Max(480, scroll.ViewportHeight) + Overscan;
         // Find slots before creating controls. A group can reserve more
         // slots, and adding to the dictionary invalidates its enumerator.
         List<Border>? visible = null;
         foreach (var slot in pendingGroups.Keys)
         {
-            var y = slot.TranslatePoint(new Point(), contentRows).Y;
-            if (y + slot.ActualHeight < top - 160 || y > bottom) continue;
+            var y = slot.Parent == contentRows ? VisualTreeHelper.GetOffset(slot).Y :
+                slot.TranslatePoint(default, contentRows).Y;
+            if (y + slot.ActualHeight < top - Overscan || y > bottom) continue;
             (visible ??= []).Add(slot);
             if (visible.Count == 8) break;
         }

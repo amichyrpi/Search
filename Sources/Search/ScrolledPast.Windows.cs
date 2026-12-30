@@ -124,10 +124,11 @@ internal sealed partial class TabPage
               if (event.isTrusted && !event.defaultPrevented) input = performance.now();
             };
             const passive = {passive:true, signal:abort.signal};
+            // The scroll listener below confirms actual downward movement.
+            // Reading the document height here forces layout on busy feeds.
             addEventListener('wheel', event => {
               if (event.deltaY > Math.abs(event.deltaX) && !event.ctrlKey && !event.shiftKey &&
-                  !event.defaultPrevented && event.isTrusted && video.isConnected && !video.paused &&
-                  scrollY + innerHeight < document.scrollingElement?.scrollHeight - 1) record(event);
+                  video.isConnected && !video.paused) record(event);
             }, passive);
             addEventListener('touchmove', record, passive);
             addEventListener('keydown', event => {

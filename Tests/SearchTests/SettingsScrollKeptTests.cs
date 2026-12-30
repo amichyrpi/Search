@@ -72,6 +72,29 @@ internal static partial class SmokeTest
             }
             finally { app.Prefs.InstantMotion = beforeMotion; }
             Check(scroll.ScrollableHeight > 100, "The fixture has a scrollable keyboard and mouse section.");
+            if (SystemParameters.ClientAreaAnimation && SystemParameters.WheelScrollLines is > 0 and <= 100 &&
+                Keyboard.Modifiers == ModifierKeys.None)
+            {
+                var previous = app.Prefs.WheelGlides;
+                try
+                {
+                    app.Prefs.InstantMotion = false;
+                    app.Prefs.WheelGlides = true;
+                    var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                        { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+                    scroll.RaiseEvent(wheel);
+                    Check(wheel.Handled, "A regular notch starts smooth Settings scrolling.");
+                    await ExpectOffset(Math.Min(scroll.ScrollableHeight, WheelGlide.Line * SystemParameters.WheelScrollLines),
+                        "A wheel stroke delivers its full distance across layout passes.");
+                    scroll.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, 120)
+                        { RoutedEvent = Mouse.PreviewMouseWheelEvent });
+                    view.SwitchTo("General");
+                    await ExpectOffset(0, "Switching sections cancels the previous wheel motion.");
+                    view.SwitchTo("Keyboard & Mouse");
+                    await Idle(window, token);
+                }
+                finally { (app.Prefs.WheelGlides, app.Prefs.InstantMotion) = (previous, beforeMotion); }
+            }
             var offset = Math.Min(500, scroll.ScrollableHeight - 20);
             scroll.ScrollToVerticalOffset(offset);
             await ExpectOffset(offset, "The section scrolls to the requested row.");

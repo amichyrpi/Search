@@ -90,9 +90,15 @@ internal static partial class SmokeTest
                 await Task.Delay(20, token);
             Check(host.PickedCard == pair[0] && host.SwitcherShown, "Ctrl+R reloads both split pages and keeps the selected card.");
             grid = Part<Border>(host, "TabSwitcherGrid");
+            var closeTarget = Part<Button>(grid, "TabSwitcherClose");
+            var start = closeTarget.TranslatePoint(default, grid);
             host.RunShortcut(Key.Down, ctrl);
             Check(host.PickedCard != pair[0] && !Part<Border>(grid, "TabSwitcherSelection").RenderTransform.HasAnimatedProperties,
                 "Arrow movement is immediate when reduce motion is enabled.");
+            Check(Parts<Button>(grid, "TabSwitcherClose").Single() == closeTarget &&
+                closeTarget.TranslatePoint(default, grid).Y > start.Y &&
+                AutomationProperties.GetName(closeTarget) == "Close " + host.PickedCard!.Label,
+                "The close button follows the new row immediately and names the highlighted tab.");
             if (SystemParameters.ClientAreaAnimation)
             {
                 prefs.InstantMotion = false;

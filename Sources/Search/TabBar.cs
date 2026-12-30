@@ -248,7 +248,7 @@ internal sealed partial class BrowserWindow
                     RefractTabs(run, selection, new Point(from + before / 2, 14),
                         new Point(goal + live.ActualWidth / 2, 14), horizontal: true);
                 }
-                else Design.Slide(offset, TranslateTransform.XProperty, goal, glide: true, animate: animate);
+                else Design.Slide(offset, TranslateTransform.XProperty, goal, glide: true, animate: animate, maxDurationMs: 200);
             }
             if (liquid) PaintLens(selection);
             else Design.Use(selection, Border.BackgroundProperty, (string)live.GetValue(StripLiveFillProperty));
@@ -504,8 +504,8 @@ internal sealed partial class BrowserWindow
             }
             scale.BeginAnimation(ScaleTransform.ScaleXProperty, Design.Settle(last.Bounds.Width / surface.ActualWidth, 1, glide: true));
             scale.BeginAnimation(ScaleTransform.ScaleYProperty, Design.Settle(last.Bounds.Height / surface.ActualHeight, 1, glide: true));
-            Design.Slide(offset, TranslateTransform.XProperty, 0, glide: true);
-            Design.Slide(offset, TranslateTransform.YProperty, 0, glide: true);
+            Design.Slide(offset, TranslateTransform.XProperty, 0, glide: true, maxDurationMs: 200);
+            Design.Slide(offset, TranslateTransform.YProperty, 0, glide: true, maxDurationMs: 200);
         }
     }
 
